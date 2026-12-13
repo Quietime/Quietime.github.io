@@ -15,7 +15,7 @@ npm run dev
 
 ## 放入第一组照片
 
-1. 在 `content/settings.json` 填写工作室名称、简介和以 `/` 结尾的 HTTPS 站点地址。正式发布前请替换 `https://example.com/`。
+1. 在 `content/settings.json` 填写工作室名称、简介和以 `/` 结尾的 HTTPS 站点地址。正式发布前请替换 `https://example.com/`。如果托管在子目录，地址须包含完整路径，例如 `https://example.org/portfolio/`。
 2. 创建 `content/series/first-roll/`，放入有权公开的照片 `frame.jpg`。
 3. 在同一目录新建 `index.json`，保存下方内容。再运行 `npm run build` 和 `npm run preview` 查看效果。
 
@@ -40,7 +40,7 @@ npm run dev
 | 功能 | 设置方法 |
 | --- | --- |
 | 短片 | 在 `content/films.json` 的 `films` 数组里填写 `title_zh`、可选的 `bvid` 和 `cover`。支持 BV 号、av 号和分 P 链接。封面放在 `content/films/`。外部服务不可用时优先使用有效缓存或本地内容。 |
-| 自制封面 | 指定 `still` 底图和视频编号，安装 Chromium 后执行 `npm run covers`。把输出的图片文件名填到该短片的 `cover` 字段。 |
+| 自制封面 | 指定 `still` 底图和视频编号，安装 Chromium 后执行 `npm run covers`。生成器离线渲染，本地底图应与封面分开存放。分 P 链接会生成独立文件，第二部分的文件名以 `-p2.jpg` 结尾。把输出的图片文件名填到该短片的 `cover` 字段。 |
 | 联系方式 | `email` 会打开访客的邮件客户端，`form_endpoint` 可填写公开的 HTTPS 表单地址，优先于邮件。两项都为空时隐藏表单。不要在前端填写密钥。 |
 | 天气 | 同时填写 `studio_lat` 和 `studio_lon` 后启用。坐标会出现在页面并用于获取天气，建议只用城市级坐标。默认关闭。 |
 | 音乐 | 在 `content/uploads/` 放置允许发布的音频，填写 `music_file` 并开启 `music_on`。关闭音乐后重新构建会移除生成的音频。 |
@@ -56,7 +56,7 @@ npx playwright install chromium
 npm run smoke
 ```
 
-前三步覆盖内容、图片、视频数据、页面链接和动效计算。最后两步在 Chromium 中验证桌面和移动流程。
+前三步覆盖内容、图片、视频数据、页面链接和动效计算。最后两步在 Chromium 中验证离线封面生成及桌面和移动流程。
 
 向 `main` 推送时会执行构建和校验，线上站点保持原样。需要正式更新时，在仓库 **Settings → Pages** 选择 **GitHub Actions**，确认站点地址与内容正确后，在 **Actions → Deploy site → Run workflow** 选择要发布的分支。手动发布将替换该仓库当前的 Pages 站点。
 

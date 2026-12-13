@@ -532,7 +532,7 @@ ${sitemap.map(({ key, lang }) => `<url><loc>${url(key, lang)}</loc>${LANGS.map((
 </urlset>
 `;
   await fs.writeFile(path.join(out, 'public/sitemap.xml'), xml);
-  await fs.writeFile(path.join(out, 'public/robots.txt'), `User-agent: *\nAllow: /\nDisallow: /admin/\n\nSitemap: ${site.url}sitemap.xml\n`);
+  await fs.writeFile(path.join(out, 'public/robots.txt'), `User-agent: *\nAllow: /\nDisallow: ${new URL('admin/', site.url).pathname}\n\nSitemap: ${site.url}sitemap.xml\n`);
 }
 
 // The site used to have Japanese pages (*.ja.html). Each old address now forwards to its English page, so links that

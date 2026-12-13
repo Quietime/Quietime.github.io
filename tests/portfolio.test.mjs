@@ -117,3 +117,28 @@ test('validation rejects partial coordinates and credentials embedded in a publi
   await json('content/settings.json', {...settings, url: 'https://user:password@example.org/'});
   await assert.rejects(build(), /url must be/);
 });
+
+test('site checks respect Pages subdirectories and detect omitted, duplicate and unrelated sitemap URLs', async t => {
+  const {root, json, read, build} = await fixture(t);
+  const url = 'https://example.org/portfolio/';
+  await json('content/settings.json', {...settings, url});
+  await build();
+  const site = path.join(root, 'site');
+  const dist = path.join(root, 'dist');
+  await fs.cp(path.join(site, 'public'), dist, {recursive: true});
+  for (const page of (await fs.readdir(site)).filter(name => name.endsWith('.html'))) {
+    await fs.copyFile(path.join(site, page), path.join(dist, page));
+  }
+  await fs.mkdir(path.join(dist, 'assets'));
+  await fs.mkdir(path.join(dist, 'src'));
+  await fs.writeFile(path.join(dist, 'src/main.js'), '');
+  const check = () => run(process.execPath, [path.join(root, 'scripts/check-site.mjs')], {cwd: root});
+  await check();
+  assert.match(await read('dist/robots.txt'), /Disallow: \/portfolio\/admin\//);
+  const original = await read('dist/sitemap.xml');
+  const loc = '<loc>' + url + 'works.html</loc>';
+  for (const replacement of ['', loc + loc, '<loc>https://example.org/works.html</loc>']) {
+    await fs.writeFile(path.join(dist, 'sitemap.xml'), original.replace(loc, replacement));
+    await assert.rejects(check(), /sitemap.xml/);
+  }
+});

@@ -16,7 +16,7 @@ backend:
 site_url: https://example.com
 display_url: https://example.com
 logo:
-  src: /favicon.svg
+  src: ../favicon.svg
 
 media_folder: content/uploads
 public_folder: /content/uploads
