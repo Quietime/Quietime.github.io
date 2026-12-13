@@ -1,11 +1,11 @@
 // Shared pieces for the two WebGL scenes (home: the film spine, works and series: the darkroom).
-import { Spring, substeps, STEP, frameTime } from '../physics/spring.js';
+import { substeps, frameTime } from '../physics/spring.js';
 import {
   BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CatmullRomCurve3, Color,
   DataTexture, DoubleSide, Float32BufferAttribute, FloatType, Fog, Group,
   Line, LineBasicMaterial, LineSegments, LinearMipmapLinearFilter, LinearSRGBColorSpace, MathUtils,
   Mesh, MeshBasicMaterial, NearestFilter, NoColorSpace, PerspectiveCamera, PlaneGeometry,
-  Quaternion, RGBAFormat, Raycaster, RepeatWrapping, Scene, ShaderMaterial,
+  Quaternion, RGBAFormat, RepeatWrapping, Scene, ShaderMaterial,
   Texture, TubeGeometry, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 
@@ -15,30 +15,20 @@ export const THREE = {
   DataTexture, DoubleSide, Float32BufferAttribute, FloatType, Fog, Group,
   Line, LineBasicMaterial, LineSegments, LinearMipmapLinearFilter, LinearSRGBColorSpace, MathUtils,
   Mesh, MeshBasicMaterial, NearestFilter, NoColorSpace, PerspectiveCamera, PlaneGeometry,
-  Quaternion, RGBAFormat, Raycaster, RepeatWrapping, Scene, ShaderMaterial,
+  Quaternion, RGBAFormat, RepeatWrapping, Scene, ShaderMaterial,
   Texture, TubeGeometry, Vector2, Vector3, WebGLRenderer,
 };
-export const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 export const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 export const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
-export { substeps, STEP, frameTime };
-
-// three.js draws with WebGL 2 only (and the film shader samples with textureGrad, a GLSL ES 3.0 call)
-export function webglOK() {
-  try { return !!document.createElement('canvas').getContext('webgl2'); } catch { return false; }
-}
-
-/** A spring that follows a moving target (the shared Spring of physics/spring.js); reduced motion jumps straight there. */
-export class Follow {
-  constructor(f, z, x = 0) { this.s = new Spring({ freq: f, zeta: z, value: x }); }
-  get x() { return this.s.x; }
-  step(target, dt) { this.s.target = target; return reduce ? this.s.snap() : this.s.step(dt); }
-}
+export { substeps, frameTime };
 
 export function makeRenderer(canvas) {
-  // MSAA for geometry edges; prints add alpha-to-coverage on top for their own edges
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  // Reuse the probe context. Some mobile browsers allow only a handful of live WebGL canvases.
+  const options = { antialias: true, alpha: true, powerPreference: 'high-performance' };
+  let context;
+  try { context = canvas.getContext('webgl2', options); } catch { return null; }
+  if (!context) return null;
+  const renderer = new THREE.WebGLRenderer({ canvas, context, ...options });
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;   // the shaders work in display values
   renderer.setClearColor(0x000000, 0);
   return renderer;
@@ -54,29 +44,34 @@ export function cssColor(name, el = document.body) {
   return new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.LinearSRGBColorSpace);
 }
 
-/**
- * Starts loading every picture at once and reports each one as it arrives, so a scene can show itself straight
- * away and fill in. The first `first` pictures ask the browser for priority. Loaded once per page: a scene rebuilt
- * on resize subscribes again and gets the pictures already in hand.
- */
-export function streamImages(urls, first = 8) {
+// Keep a short download queue so later rolls cannot crowd out the masthead, fonts or the first roll.
+export function streamImages(urls, concurrency = 4) {
   const list = urls.map(() => null), subs = new Set();
-  let left = urls.length;
-  urls.forEach((src, i) => {
-    const im = new Image();
+  let left = urls.length, next = 0, disposed = false;
+  const load = () => {
+    if (disposed || next === urls.length) return;
+    const i = next++, im = new Image();
     im.decoding = 'async';
-    if ('fetchPriority' in im) im.fetchPriority = i < first ? 'high' : 'low';
-    const done = (ok) => { left -= 1; if (ok) list[i] = im; subs.forEach((f) => f(i, ok ? im : null)); };
-    im.onload = () => done(true); im.onerror = () => done(false);
-    im.src = src;
-  });
+    im.fetchPriority = i < concurrency ? 'auto' : 'low';
+    const done = (ok) => {
+      if (disposed) return;
+      left -= 1;
+      if (ok) list[i] = im;
+      subs.forEach((f) => f(i, list[i]));
+      load();
+    };
+    im.onload = () => done(true);
+    im.onerror = () => done(false);
+    im.src = urls[i];
+  };
+  for (let i = 0; i < concurrency; i++) load();
   return {
     list,
     get pending() { return left; },
     onLoad(f) { subs.add(f); return () => subs.delete(f); },
+    dispose() { disposed = true; list.fill(null); subs.clear(); },
   };
 }
-
 
 export function imageTexture(img, renderer) {
   const t = new THREE.Texture(img);
@@ -100,22 +95,25 @@ const PRINT_FS = `
   uniform float uMirror; uniform float uDim; uniform float uFloor; uniform float uFade;
   varying vec2 vUv; varying vec3 vN; varying vec3 vW;
   void main() {
-    // a print about to reach the camera breaks into grain: cells drop out in a fixed random order. The cells start at
-    // 2 × 2 px and grow to 8 × 8 as the print goes, so the last of it reads as flakes blown off rather than static
+    // Keep derivatives continuous across the border, before the grain discards any neighbours.
+    // The sampler already clamps to the edge. Clamping q here gives a zero sampling footprint
+    // at all four corners and can turn the paper black with anisotropic filtering on WebKit.
+    vec2 fw = max(fwidth(vUv), vec2(1e-5));
+    vec2 q = (vUv - uInset) / (1.0 - 2.0 * uInset);
+    vec3 img = texture2D(map, q).rgb;
+    // A fine grain, anchored to the emulsion rather than the viewport. Scaling the cells
+    // with the fade caused every remaining speck to jump each time the camera moved.
     if (uFade < 0.999) {
-      vec2 cell = floor(gl_FragCoord.xy / mix(8.0, 2.0, uFade));
+      vec2 cell = floor(vUv * 310.0);
       if (fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453) > uFade) discard;
     }
     bool front = uMirror > 0.5 ? !gl_FrontFacing : gl_FrontFacing;
     vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;
-    // distance to the outer edge and to the picture, in uv, and the size of one pixel in uv
-    vec2 fw = max(fwidth(vUv), vec2(1e-5));
+    // Distance to the paper edge and to the photograph, in screen pixels.
     vec2 eo = min(vUv, 1.0 - vUv) / fw;
     float outer = clamp(min(eo.x, eo.y) + 0.5, 0.0, 1.0);
-    vec2 q = (vUv - uInset) / (1.0 - 2.0 * uInset);
     vec2 ei = (min(vUv - uInset, 1.0 - uInset - vUv)) / fw;
     float inner = uInset.x > 0.0 ? clamp(min(ei.x, ei.y) + 0.5, 0.0, 1.0) : 1.0;
-    vec3 img = texture2D(map, clamp(q, 0.0, 1.0)).rgb;
     vec3 face = mix(uPaper, img, inner);
     // the back is paper, with the picture showing faintly through it, mirrored
     vec3 col = front ? face : mix(uBack, face, 0.09 * inner);

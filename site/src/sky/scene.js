@@ -50,19 +50,19 @@ export function makeSky(canvas, glyph, { seed = (Math.random() * 2 ** 32) >>> 0,
   const g = canvas.getContext('2d'), W = canvas.width, H = canvas.height, R0 = rng(seed);
   const [base, bg] = mk(W, H), [cel, cg] = mk(W, H);
   const { fontPx } = glyph, text = 'QUIETIME', font = (px) => `400 ${px}px Anton, Impact, "Arial Narrow", sans-serif`;
-  // the letters as a soft field at reduced resolution: alpha ≈ 0.5 on the letter edge
-  const S = Math.min(1, 640 / W), mw = Math.round(W * S), mh = Math.round(H * S);
-  const [, fgc] = mk(mw, mh);
-  fgc.filter = `blur(${Math.max(1.2, fontPx * S * 0.016)}px)`; fgc.font = font(fontPx * S); fgc.fillText(text, glyph.x * S, glyph.base * S); fgc.filter = 'none';
-  const fd = fgc.getImageData(0, 0, mw, mh).data, F = new Float32Array(mw * mh);
-  for (let i = 0; i < F.length; i++) F[i] = fd[i * 4 + 3] / 255;
-  const noises = [0, 1, 2].map((k) => { const n = new Float32Array(mw * mh), s = 11 + k * 7, sc = 6 / Math.max(mw, mh);
-    for (let y = 0; y < mh; y++) for (let x = 0; x < mw; x++) n[y * mw + x] = fbm(x * sc, y * sc, s, 4); return n; });
-  const [mc, mg] = mk(mw, mh), md = mg.createImageData(mw, mh), [rc, rg] = mk(mw, mh), rd = rg.createImageData(mw, mh);
   const top = glyph.base - fontPx * 0.78, bottom = glyph.base + fontPx * 0.02, horizon = bottom - (bottom - top) * 0.18;
   // the band of the card the letters (with their ink bleed and the room to be pushed about) occupy
   const by0 = Math.max(0, Math.floor(top - fontPx * 0.3)), BH = Math.min(H - by0, Math.ceil(bottom - top + fontPx * 0.55));
   const [layer, lg] = mk(W, BH);
+  // the letters as a soft field at reduced resolution: alpha ≈ 0.5 on the letter edge
+  const S = Math.min(1, 760 / W), mw = Math.round(W * S), mh = Math.ceil(BH * S);
+  const [, fgc] = mk(mw, mh);
+  fgc.filter = `blur(${Math.max(1.2, fontPx * S * 0.016)}px)`; fgc.font = font(fontPx * S); fgc.fillText(text, glyph.x * S, (glyph.base - by0) * S); fgc.filter = 'none';
+  const fd = fgc.getImageData(0, 0, mw, mh).data, F = new Float32Array(mw * mh);
+  for (let i = 0; i < F.length; i++) F[i] = fd[i * 4 + 3] / 255;
+  const noises = [0, 1, 2].map((k) => { const n = new Float32Array(mw * mh), s = 11 + k * 7, sc = 6 / Math.max(mw, H * S);
+    for (let y = 0; y < mh; y++) for (let x = 0; x < mw; x++) n[y * mw + x] = fbm(x * sc, (y + by0 * S) * sc, s, 4); return n; });
+  const [mc, mg] = mk(mw, mh), md = mg.createImageData(mw, mh), [rc, rg] = mk(mw, mh), rd = rg.createImageData(mw, mh);
   // sky mapping: azimuth across the width (facing south, east on the left), altitude compressed with tanh
   const xOf = (az) => W * (0.5 + az / 300), yOf = (h) => horizon - (horizon - top) * Math.tanh(h / 18), pxPerDeg = (horizon - top) / 18;
   const focal = H * 0.9, px1 = Math.max(1, W / 1100);
@@ -96,15 +96,23 @@ export function makeSky(canvas, glyph, { seed = (Math.random() * 2 ** 32) >>> 0,
     ctx.restore();
     return age < M.T + 1.5;
   }
+  const spreadAt = new Float32Array(mw);
   function inkMask(t, boilIdx, rim, slow, rimK = 1) {
     const n = noises[boilIdx];
+    // The capillary front only depends on the column. Keep the softer edge antialiased on wide displays.
+    for (let x = 0; x < mw; x++) {
+      spreadAt[x] = Math.sqrt(clamp((t - (0.3 + 1.1 * (x / mw))) / (1.25 + slow), 0, 1));
+    }
     for (let y = 0; y < mh; y++) for (let x = 0; x < mw; x++) {
       const i = y * mw + x;
-      // each column starts later the further right; the spread follows √t (capillary flow, Washburn)
-      const p = clamp((t - (0.3 + 1.1 * (x / mw))) / (1.25 + slow), 0, 1), spread = Math.sqrt(p), th = 1.04 - 0.56 * spread;
-      const v = F[i] + (n[i] - 0.5) * 0.34, a = smooth(th - 0.03, th + 0.015, v);
+      const spread = spreadAt[x], th = 1.04 - 0.56 * spread;
+      const v = F[i] + (n[i] - 0.5) * 0.28, a = smooth(th - 0.055, th + 0.04, v);
       md.data[i * 4 + 3] = a * 255;
-      const ra = a > 0.02 ? Math.min(1, Math.exp(-(((v - th) / 0.03) ** 2)) * 0.5 * rimK * spread * smooth(0.35, 0.75, n[(i * 7) % n.length])) : 0;
+      // A narrow pool of pigment follows the actual edge. Reuse its local paper grain so the
+      // outline stays continuous as it dries, and skip the flat interiors of the glyphs.
+      const ra = a > 0.02 && v - th < 0.2
+        ? Math.min(1, a * Math.exp(-(((v - th - 0.035) / 0.055) ** 2)) * (0.21 + 0.19 * n[i]) * rimK * spread)
+        : 0;
       rd.data[i * 4] = rim[0]; rd.data[i * 4 + 1] = rim[1]; rd.data[i * 4 + 2] = rim[2]; rd.data[i * 4 + 3] = ra * 255;
     }
     mg.putImageData(md, 0, 0); rg.putImageData(rd, 0, 0);
@@ -217,7 +225,9 @@ export function makeSky(canvas, glyph, { seed = (Math.random() * 2 ** 32) >>> 0,
     if (paperKey !== lastPaperKey) {
       lastPaperKey = paperKey;
       pg.globalAlpha = 1; pg.fillStyle = rgba(sk.paper); pg.fillRect(0, 0, W, H);
-      pg.globalAlpha = 0.55; for (let y = 0; y < H; y += W) pg.drawImage(fiber, 0, y, W, W); pg.globalAlpha = 1;
+      pg.globalAlpha = nightK > 0.5 ? 0.24 : 0.46;
+      for (let y = 0; y < H; y += W) pg.drawImage(fiber, 0, y, W, W);
+      pg.globalAlpha = 1;
     }
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.drawImage(paperC, 0, 0);
     g.setTransform(1, 0, 0, 1, jx, jy);
@@ -231,18 +241,22 @@ export function makeSky(canvas, glyph, { seed = (Math.random() * 2 ** 32) >>> 0,
     // when the sky in the letters is nearly as light as the paper (an overcast or snowy day), the ink is laid on more
     // strongly: a darker wet edge and a faint wash inside, so the name still reads
     const lum = (c) => (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255;
-    const faint = smooth(0.16, 0.04, Math.abs(lum(mix(sk.mid, sk.hor, 0.5)) - lum(sk.paper)) - 0.25 * (P.kind === 'cloud' || P.kind === 'snow' ? 1 : 0) * dayK + 0.0);
+    const overcast = P.kind === 'cloud' || P.kind === 'snow';
+    const faint = smooth(0.16, 0.04, Math.abs(lum(mix(sk.mid, sk.hor, 0.5)) - lum(sk.paper)) - (overcast ? 0.25 * dayK : 0));
     if (key !== maskKey || faint !== lastFaint) { inkMask(t, boilIdx, sk.rim, P.kind === 'fog' ? 0.6 : 0, 1 + 1.6 * faint); maskKey = key; lastFaint = faint; }
     // composed only over the band the letters occupy (band rows by0..by0 + BH of the card)
     lg.globalCompositeOperation = 'source-over'; lg.clearRect(0, 0, W, BH);
     lg.drawImage(base, 0, by0, W, BH, 0, 0, W, BH); lg.drawImage(cel, 0, by0, W, BH, 0, 0, W, BH);
     lg.drawImage(ccv, 0, (by0 / H) * CH, CW, (BH / H) * CH, 0, 0, W, BH);
-    lg.globalCompositeOperation = 'destination-in'; lg.drawImage(mc, 0, by0 * S, mw, BH * S, 0, 0, W, BH);
-    if (faint > 0.01) { lg.globalCompositeOperation = 'source-atop'; lg.fillStyle = rgba(sk.rim, 0.2 * faint); lg.fillRect(0, 0, W, BH); }
-    lg.globalCompositeOperation = 'source-over'; lg.drawImage(rc, 0, by0 * S, mw, BH * S, 0, 0, W, BH);
+    lg.globalCompositeOperation = 'destination-in'; lg.drawImage(mc, 0, 0, mw, BH * S, 0, 0, W, BH);
+    if (faint > 0.01) { lg.globalCompositeOperation = 'source-atop'; lg.fillStyle = rgba(sk.rim, 0.34 * faint); lg.fillRect(0, 0, W, BH); }
+    lg.globalCompositeOperation = 'source-over'; lg.drawImage(rc, 0, 0, mw, BH * S, 0, 0, W, BH);
     // each letter on its own, displaced by the pointer push
     const e = glyph.edges, pad = fontPx * 0.06;
-    for (let k = 0; k < e.length - 1; k++) {
+    // Most frames have no displacement. Composite the lettering once without eight full-width draws.
+    const resting = offsets.every((o) => !o.x && !o.y && !o.a);
+    if (resting) g.drawImage(layer, 0, by0);
+    else for (let k = 0; k < e.length - 1; k++) {
       const o = offsets[k] || { x: 0, y: 0, a: 0 }, y0 = top - pad * 3, y1 = bottom + pad * 2;
       const sx0 = k === 0 ? e[0] - pad : e[k], sx1 = k === e.length - 2 ? e[k + 1] + pad : e[k + 1];
       const cx = (e[k] + e[k + 1]) / 2, cy = (top + bottom) / 2;

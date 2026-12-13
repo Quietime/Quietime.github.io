@@ -4,7 +4,7 @@ import 'lenis/dist/lenis.css';
 import 'photoswipe/style.css';
 import './styles.css';
 
-import { ScrollTrigger, page, fine, CFG, U, menu } from './core.js';
+import { ScrollTrigger, page, fine, reduce, CFG, U, menu } from './core.js';
 import cursor from './cursor.js';
 import sound from './sound.js';
 
@@ -21,7 +21,7 @@ const PAGES = {
 };
 
 menu();
-if (fine) cursor();
+if (fine && !reduce && !matchMedia('(forced-colors: active)').matches) cursor();
 sound(CFG.music, U);
 (async () => {
   try {

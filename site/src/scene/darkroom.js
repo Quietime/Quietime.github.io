@@ -13,12 +13,14 @@
 // weight and an inertial force -m·a, so about its fixing
 //   θ'' = L / (k² + L²) · (S·a cos θ - g sin θ) - 2ζω θ' + κ (V - v)|V - v| / L
 // with quadratic air drag on the print moving through still air. Scrolling moves the scene far faster than a real
-// rack could travel, so its acceleration is scaled by S = 0.03 and the drag kept small, which leaves the prints
-// leaning back about 6° while you scroll; stop dead and they swing forward about 6° and ring down within ~4 s
-// (measured in the browser). Air spilling round a print sheds small eddies that push it sideways a little.
+// rack could travel. Limit the air speed, couple only a fraction of acceleration through the clip and let
+// the angular impulse decay. Air spilling round a print sheds small eddies that push it sideways a little.
 // The ropes are hemp, each sagging under its own weight (a catenary, near enough a parabola over this span),
 // each of its own thickness, tone, sag and number of stray fibres.
-import { THREE, Follow, smooth, clamp, reduce, printMaterial, printSize, slateTexture, imageTexture, FONTS, substeps } from './kit.js';
+import { THREE, smooth, clamp, printMaterial, printSize, slateTexture, imageTexture, FONTS, substeps } from './kit.js';
+import { CameraTrack, rowTravel, clearPrint, centredPrint } from '../physics/camera.js';
+import { advancePrint, flowSpeed, flowAcceleration, printAtRest, restPrint } from '../physics/pendulum.js';
+import { project } from './framing.js';
 
 function ropeTexture(renderer) {
   const c = document.createElement('canvas'); c.width = 128; c.height = 32;
@@ -44,14 +46,12 @@ function ropeTexture(renderer) {
  * imgs: the picture URLs in the same order as the frames, series after series (loaded as the camera nears them).
  * onPick(seriesIndex, frameIndex, box) is called when a print is clicked; box is where the print sits on screen.
  */
-export function darkroomScene({ renderer, scene, camera, data, imgs, fog, onPick, host }) {
+export function darkroomScene({ renderer, scene, camera, data, imgs, fog, invalidate, narrow }) {
   const FAR = 16;
   scene.fog = new THREE.Fog(fog, 2.5, FAR);
-  camera.fov = 42; camera.updateProjectionMatrix();
-  const light = { light: new THREE.Vector3(0.15, 0.85, 0.75), lightCol: new THREE.Vector3(1.0, 0.8, 0.58), amb: 0.45, fog, near: 2.5, far: FAR };
+  const light = { light: new THREE.Vector3(0.15, 0.85, 0.75), lightCol: new THREE.Vector3(1, 0.87, 0.72), amb: 0.56, fog, near: 2.5, far: FAR };
   const group = new THREE.Group(); scene.add(group);
-  const items = [], rows = [], disposables = [], caps = [], pickable = [];
-  const narrow = camera.aspect < 0.8;
+  const items = [], rows = [], disposables = [], caps = [];
   const LINE = 1.85, EYE = 1.18, FLOOR = -0.2, SIDE = 1.66, ROW = 2.7, HALF = narrow ? 1.6 : 3.4;
   let z = -1.6, rnd = 7;
   const rand = () => { rnd = (rnd * 16807) % 2147483647; return rnd / 2147483647; };
@@ -106,7 +106,8 @@ export function darkroomScene({ renderer, scene, camera, data, imgs, fog, onPick
     const y = row.yAt(x) - row.r * 0.5;
     const pivot = new THREE.Group(); pivot.position.set(x, y, row.z); group.add(pivot);
     const m = new THREE.Mesh(g, mat); pivot.add(m); disposables.push(g, mat);
-    if (pick) { m.userData.pick = pick; pickable.push(m); }
+    // PlaneGeometry stores the top row first. Keep the true shape, including its off-centre pivot.
+    const corners = [0, 1, 3, 2].map((i) => new THREE.Vector3().fromBufferAttribute(g.attributes.position, i));
     // its reflection in the wet floor: mirrored about y = FLOOR, dimmed, fading with depth below the floor
     const rmat = printMaterial(tex, inset, light);
     rmat.uniforms.uMirror.value = 1; rmat.uniforms.uDim.value = 0.34; rmat.uniforms.uFloor.value = FLOOR;
@@ -131,7 +132,7 @@ export function darkroomScene({ renderer, scene, camera, data, imgs, fog, onPick
     else { L = thread + H2 / 2; k2 = (H2 * H2) / 12; sway = style === 'peg' || style === 'thread'; }
     const wTh = Math.sqrt((g9 * L) / (k2 + L * L));
     const wPh = Math.sqrt((g9 * L) / ((W2 * W2 + H2 * H2) / 12 + L * L));
-    const it = { pivot, rp, m, mats: [mat, rmat], bits, x, z: row.z, L, k2, wTh, wPh, phi0, sway, th: 0, thv: 0, ph: phi0, phv: 0, f: 0.7 + 0.8 * rand(), p: rand() * 6.28 };
+    const it = { pivot, rp, m, corners, pick, mats: [mat, rmat], bits, x, z: row.z, L, k2, wTh, wPh, phi0, sway, th: 0, thv: 0, ph: phi0, phv: 0, f: 0.7 + 0.8 * rand(), p: rand() * 6.28 };
     pivot.rotation.z = phi0; rp.rotation.z = -phi0;   // the in-plane angle flips sign in the reflection
     items.push(it); row.items.push(it);
   };
@@ -164,16 +165,19 @@ export function darkroomScene({ renderer, scene, camera, data, imgs, fog, onPick
       if (!it.url) continue;
       const d = zc - it.z;                     // distance ahead of the camera
       const want = d > 0.6 && d < AHEAD;
-      if (want && !it.tex && !it.loading) {
+      it.wanted = want;
+      if (!want) it.failed = false;
+      if (want && !it.tex && !it.loading && !it.failed) {
         it.loading = true;
         const im = new Image(); im.decoding = 'async';
         im.onload = () => {
           it.loading = false;
-          if (it.gone) return;
+          if (it.gone || !it.wanted) return;
           it.tex = imageTexture(im, renderer);
           it.mats.forEach((m) => { m.uniforms.map.value = it.tex; });
+          invalidate();
         };
-        im.onerror = () => { it.loading = false; };
+        im.onerror = () => { it.loading = false; it.failed = true; };
         im.src = it.url;
       } else if (!want && it.tex && (d < 0.2 || d > AHEAD + ROW)) {
         it.mats.forEach((m) => { m.uniforms.map.value = blank; });
@@ -208,106 +212,89 @@ export function darkroomScene({ renderer, scene, camera, data, imgs, fog, onPick
       z -= ROW;
     }
   });
-  z -= ROW * 0.4;
   slate(data.slates.end, data.caps.end, rope(z));
-  const zEnd = z + 2.6, zStart = z0 + 3.4;
-
-  const cam = new Follow(0.9, 1, zStart);
-  // beyond `edge` a stop pushes back, stiffening with the square of the overshoot o and damping the motion into it:
-  //   a = −sign(x)·k·o² − c·o·v   (rad/s²), k = 900, c = 40
-  const stop = (x, edge, v) => { const o = Math.abs(x) - edge; return o > 0 ? -Math.sign(x) * 900 * o * o - 40 * o * v : 0; };
-  const zeta = 0.12, kappa = 0.008, S = 0.03, g = 9.8;
-  let lastZ = zStart, lastV = 0, clock = 0;
-
-  // clicking a print opens it. The canvas sits under the page, so the pointer is read on the run element that
-  // covers it (host), and a ray from the camera finds the print under it
-  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
-  const over = (e) => host && e.target instanceof Element && (e.target === host || host.contains(e.target));
-  const hit = (e) => {
-    if (!over(e)) return null;
-    ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
-    ray.setFromCamera(ndc, camera);
-    const h = ray.intersectObjects(pickable.filter((m) => m.parent.visible), false)[0];
-    return h ? h.object : null;
-  };
-  // where a print sits on screen: its four corners projected, as the box around them in CSS pixels. The viewer
-  // opens from this box, so the photograph grows out of the print that was clicked
-  const v3 = new THREE.Vector3();
-  const screenBox = (m) => {
-    m.geometry.computeBoundingBox();
-    const bb = m.geometry.boundingBox;
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const [x, y] of [[bb.min.x, bb.min.y], [bb.max.x, bb.min.y], [bb.min.x, bb.max.y], [bb.max.x, bb.max.y]]) {
-      v3.set(x, y, 0).applyMatrix4(m.matrixWorld).project(camera);
-      const sx = (v3.x + 1) / 2 * innerWidth, sy = (1 - v3.y) / 2 * innerHeight;
-      x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
-    }
-    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-  };
-  const onClick = (e) => { const m = hit(e); if (m && onPick) onPick(m.userData.pick.si, m.userData.pick.fi, screenBox(m)); };
-  const onMove = (e) => { host?.classList.toggle('is-hot', !!hit(e)); };
-  addEventListener('click', onClick);
-  addEventListener('pointermove', onMove, { passive: true });
-
-  // rough page length: the walk takes about one screen of scrolling per row
-  const pages = Math.max(3, (zStart - zEnd) / ROW) * (narrow ? 0.34 : 0.62) + 1;
-  // where each roll begins on the scroll: the camera has its slate in full view 2.6 units ahead
-  const marks = rollAt.map(({ z: rz, label }) => ({ label, at: Math.min(1, Math.max(0, (zStart - (rz + 2.6)) / (zStart - zEnd))) }));
+  // A selected row fits in the view at rest, including the first and last slates on a phone.
+  const distance = narrow ? clamp(1.98 / camera.aspect, 3.85, 5) : 4;
+  const near = narrow ? 2.4 : 1.55, far = near + 0.8;
+  const zEnd = z + distance, zStart = z0 + distance, travel = zStart - zEnd;
+  const cam = new CameraTrack(2.1);
+  let lastZ = zStart, lastV = 0, clock = 0, still = 0, focus;
+  const speeds = [], accelerations = [];
+  const pages = Math.max(3, travel / ROW) * (narrow ? 0.34 : 0.62) + 1;
+  const marks = rollAt.map(({ z: rz, label }) => ({ label, at: (z0 - rz) / travel }));
   return {
     pages,
     marks,
-    update(dt, pr) {
-      clock += dt;
-      const zc = cam.step(zStart + pr * (zEnd - zStart), dt);
+    focusFrame(si, fi) {
+      focus = items.find((it) => it.pick?.si === si && it.pick.fi === fi);
+      return focus ? (z0 - focus.z) / travel : null;
+    },
+    frames(width, height) {
+      // Rows are already ordered from front to back. Fading slates block what is behind them,
+      // but neither slates, unloaded prints nor the mirrored prints on the floor can be opened.
+      const surfaces = [];
+      for (const it of items) {
+        if (!it.pivot.visible || it.mats[0].uniforms.uFade.value < 0.25) continue;
+        const surface = project(it.corners, camera, width, height, it.m.matrixWorld);
+        if (surface) {
+          const pick = it.tex && it.mats[0].uniforms.uFade.value > 0.75 ? it.pick : null;
+          surfaces.push({ ...surface, pick });
+        }
+      }
+      return surfaces;
+    },
+    update(dt, pr, cut) {
+      const rawZ = zStart - rowTravel(pr * travel, ROW);
+      still = cut ? 0.12 : Math.abs(lastZ - rawZ) < 0.00001 ? still + dt : 0;
+      lastZ = rawZ;
+      const clear = clearPrint(rawZ, z0, ROW, near, far);
+      const pending = clear !== rawZ && still < 0.12;
+      const target = pending ? rawZ : clear;
+      // Sample the continuous camera velocity on the same time grid as the pendulums. Differencing
+      // two rendered positions made the impulse depend on frame rate, particularly on fast reversals.
+      const n = substeps(dt), h = dt / n, start = cam.target;
+      for (let i = 0; i < n; i++) {
+        cam.follow(i === n - 1 ? target : start + (target - start) * (i + 1) / n, h, cut);
+        speeds[i] = flowSpeed(-cam.v);
+        accelerations[i] = cut ? 0 : flowAcceleration(speeds[i] - lastV, h);
+        lastV = speeds[i];
+      }
+      const zc = cam.x;
       stream(zc);
-      const vc = (zc - lastZ) / Math.max(dt, 1e-3); lastZ = zc;
-      const V = -vc, acc = clamp((V - lastV) / Math.max(dt, 1e-3), -60, 60); lastV = V;
-      // a row breaks into grain as it reaches you: fully there 2.35 units ahead, gone at 1.55, before it fills the view
-      // (on a phone, whose narrow view a print fills from further off, 3.2 to 2.4). Rows further off than
-      // the fog's far end are only fog colour, so they are neither drawn nor simulated
+      let moving = pending || cam.moving;
       for (const row of rows) {
-        const ahead = zc - row.z, fade = narrow ? smooth(2.4, 3.2, ahead) : smooth(1.55, 2.35, ahead), seen = fade > 0.01 && ahead < FAR;
+        const ahead = zc - row.z, fade = smooth(near, far, ahead), seen = fade > 0.01 && ahead < FAR;
         row.mats[0].opacity = fade; row.mats[1].opacity = 0.75 * fade;
         row.mats[0].visible = row.mats[1].visible = seen;
         for (const it of row.items) {
-          it.mats.forEach((mm) => { mm.uniforms.uFade.value = fade; });
-          it.bits.forEach((bt) => { bt.visible = fade > 0.5; });
+          if (cut || !seen) restPrint(it);
           it.pivot.visible = it.rp.visible = seen;
-        }
-      }
-      const n = substeps(dt), h = dt / n;
-      const calm = Math.abs(V) < 1e-3 && Math.abs(acc) < 1e-2;
-      for (const it of items) {
-        // asleep: hanging still in still air; any scroll wakes it
-        if (calm && Math.abs(it.th) + Math.abs(it.ph - it.phi0) < 2e-5 && Math.abs(it.thv) + Math.abs(it.phv) < 2e-5) continue;
-        if (!reduce && it.pivot.visible) {
-          const K = it.L / (it.k2 + it.L * it.L);
-          for (let s = 0; s < n; s++) {
-            const rel = V - it.thv * it.L * Math.cos(it.th);
-            const drag = (kappa * rel * Math.abs(rel)) / it.L;
-            // a soft stop past ±0.35 rad (the print meets the rope and its neighbours) instead of a dead halt at the limit
-            it.thv += (K * (S * acc * Math.cos(it.th) - g * Math.sin(it.th)) - 2 * zeta * it.wTh * it.thv + drag + stop(it.th, 0.35, it.thv)) * h;
-            it.th = clamp(it.th + it.thv * h, -0.7, 0.7);
-            if (it.sway || it.phi0) {
-              const eddy = 0.45 * drag * Math.sin(2 * Math.PI * it.f * clock + it.p);
-              it.phv += (-it.wPh * it.wPh * Math.sin(it.ph - it.phi0) - 2 * zeta * it.wPh * it.phv + eddy + stop(it.ph - it.phi0, 0.28, it.phv)) * h;
-              it.ph = clamp(it.ph + it.phv * h, it.phi0 - 0.6, it.phi0 + 0.6);
-            }
+          if (!seen) continue;
+          for (const material of it.mats) material.uniforms.uFade.value = fade;
+          for (const bit of it.bits) bit.visible = fade > 0.5;
+          if (!cut) {
+            for (let i = 0; i < n; i++) advancePrint(it, h, speeds[i], accelerations[i], clock + i * h);
+            if (!cam.moving && printAtRest(it)) restPrint(it);
+            else moving = true;
           }
+          it.pivot.rotation.x = it.th; it.pivot.rotation.z = it.ph;
+          it.rp.rotation.x = -it.th; it.rp.rotation.z = -it.ph;
         }
-        it.pivot.rotation.x = it.th; it.pivot.rotation.z = it.ph;
-        it.rp.rotation.x = -it.th; it.rp.rotation.z = -it.ph;
       }
-      camera.position.set(0, EYE, zc);
-      camera.lookAt(0, EYE - 0.03, zc - 5);
+      clock += dt;
+      const delta = focus ? zc - distance - focus.z : 0;
+      if (Math.abs(delta) >= ROW) focus = null;
+      const x = focus ? centredPrint(focus.x, delta, ROW) : 0;
+      camera.position.set(x, EYE, zc);
+      camera.lookAt(x, EYE - 0.03, zc - 5);
       let cur = caps[0], best = Infinity;
-      for (const k of caps) { const d = Math.abs(k.z - (zc - 2.8)); if (d < best) { best = d; cur = k; } }
-      return { cap: cur.cap, show: 1 - clamp((best - 1.2) / 1.2, 0, 1) };
+      for (const k of caps) {
+        const d = Math.abs(k.z - (zc - distance));
+        if (d < best) { best = d; cur = k; }
+      }
+      return { cap: cur.cap, show: 1 - smooth(0.6, 1.65, best), progress: (zStart - zc) / travel, moving };
     },
     dispose() {
-      removeEventListener('click', onClick);
-      removeEventListener('pointermove', onMove);
-      host?.classList.remove('is-hot');
       for (const it of items) { it.gone = true; it.tex?.dispose(); }
       scene.remove(group); scene.fog = null; disposables.forEach((d) => d.dispose());
     },

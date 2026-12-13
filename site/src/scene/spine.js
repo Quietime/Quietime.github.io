@@ -3,7 +3,9 @@
 // frame of unexposed leader at each end, so its length follows what is uploaded. The camera travels along the
 // stretch frame by frame, then pulls back while the film bends away behind, runs back with one full twist (you
 // see its back, mirrored and amber through the base) and comes forward again at the next stop.
-import { THREE, Follow, smooth, clamp, PRINT_VS } from './kit.js';
+import { THREE, smooth, clamp, PRINT_VS } from './kit.js';
+import { CameraTrack } from '../physics/camera.js';
+import { project } from './framing.js';
 
 // 35 mm film in millimetres: 35 wide, a frame every 38 (8 perforations of 4.75), picture 36 × 24,
 // perforations 1.98 along × 2.79 across, 2.01 from the edge (ISO KS)
@@ -21,7 +23,7 @@ const frameMM = (sz) => MM.imgH * aspectOf(sz) + 2;
  * gets a smaller atlas than a large desktop screen. After the pictures come the leader labels: the frame of
  * leader at each end of a roll, written on like a darkroom marks a roll (see `leaderLabel`).
  */
-function filmAtlas(sizes, stream, renderer, edgeCode, kMax, labels = []) {
+function filmAtlas(sizes, stream, renderer, edgeCode, kMax, labels, invalidate) {
   const max = Math.min(8192, renderer.capabilities.maxTextureSize);
   const n = Math.max(1, sizes.length + labels.length);
   const cellW = MM.imgH * ASPECT[1], cellH = MM.imgH + 1.8; // millimetres
@@ -44,7 +46,7 @@ function filmAtlas(sizes, stream, renderer, edgeCode, kMax, labels = []) {
   });
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.NoColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  let dirty = false, lastUp = 0;
+  let dirty = false, lastUp = 0, timer = 0;
   const draw = (f, im) => {
     if (!im || f >= sizes.length) return;
     const ox = (f % cols) * CW, oy = Math.floor(f / cols) * CH, iw = MM.imgH * aspectOf(sizes[f]) * k;
@@ -55,13 +57,20 @@ function filmAtlas(sizes, stream, renderer, edgeCode, kMax, labels = []) {
     dirty = true;
   };
   stream.list.forEach((im, f) => draw(f, im));
-  const off = stream.onLoad(draw);
+  const off = stream.onLoad((f, image) => {
+    draw(f, image);
+    if (!dirty) return;
+    // Wake the renderer once per batch, including when the last request was an error.
+    clearTimeout(timer);
+    const wait = stream.pending ? Math.max(0, 250 - (performance.now() - lastUp)) : 0;
+    timer = setTimeout(invalidate, wait);
+  });
   t.needsUpdate = true; dirty = false;
   return {
     tex: t, cols, rows, k, CW, CH, AW: c.width, AH: c.height,
     // a re-upload of the whole atlas at most four times a second while pictures are still coming in
-    flush(now) { if (dirty && (now - lastUp > 250 || !stream.pending)) { t.needsUpdate = true; dirty = false; lastUp = now; } },
-    dispose() { off(); t.dispose(); },
+    flush(now) { if (dirty && (now - lastUp >= 249 || !stream.pending)) { t.needsUpdate = true; dirty = false; lastUp = now; } },
+    dispose() { clearTimeout(timer); off(); t.dispose(); },
   };
 }
 
@@ -116,7 +125,7 @@ function leaderLabel(g, ox, oy, iw, ih, k, lb) {
 // a fixed pseudo-random number in [0, 1) for stop k and slot i, the same on every visit
 const hash = (k, i) => { const x = Math.sin((k + 3) * 12.9898 + i * 78.233) * 43758.5453; return x - Math.floor(x); };
 
-export function spineScene({ renderer, scene, camera, data, imgs, fog }) {
+export function spineScene({ renderer, scene, camera, data, imgs, fog, invalidate }) {
   const sizes = data.sizes || [];
   const W = 1, PITCH = (W * MM.pitch) / MM.width, R = 0.8, D = 2.5;
   const stops = [
@@ -224,6 +233,18 @@ export function spineScene({ renderer, scene, camera, data, imgs, fog }) {
     stp.head = sizes.length + labels.length; labels.push({ roll: cap[0] || '', title: cap[1] || '', sub: String(cap[2] || '').split(' · ')[0] });
     stp.tail = sizes.length + labels.length; labels.push({ roll: cap[0] || '', tail: true });
   });
+  // Reuse the mesh's arc-length samples, including its sag and transverse curl. For each photograph
+  // keep only the four image corners, excluding the unexposed film, edge codes and perforations.
+  const vertex = (mm, across) => {
+    const u = mm / (MMW * SEG), v = across * (M - 1);
+    const i = clamp(Math.floor(u), 0, N - 2), k = Math.floor(v);
+    const at = (j) => {
+      const offset = 3 * (j * M + k);
+      return new THREE.Vector3().fromArray(pos, offset).lerp(new THREE.Vector3().fromArray(pos, offset + 3), v - k);
+    };
+    return at(i).lerp(at(i + 1), u - i);
+  };
+  const edge = (1 - MM.imgH / MM.width) / 2;
   const Lmm = L * MMW, frames = [];
   let cur = 0, cyc = 0;
   const put = (photo, len) => { frames.push([photo, cur, len, photo === 65535 ? 0 : len - 2]); cur += len; };
@@ -240,7 +261,13 @@ export function spineScene({ renderer, scene, camera, data, imgs, fog }) {
     fillTo(Math.min(arcA[k] * MMW, a0 - MM.pitch));
     const gap = a0 - cur;
     if (gap >= MM.pitch - 0.5) { if (gap > MM.pitch) put(65535, gap - MM.pitch); put(first, MM.pitch); } else if (gap > 0) put(65535, gap);
-    for (const pi of rtl ? [...stp.frames].reverse() : stp.frames) put(pi, frameMM(sizes[pi]));
+    stp.prints = [];
+    for (const pi of rtl ? [...stp.frames].reverse() : stp.frames) {
+      const len = frameMM(sizes[pi]), x0 = cur + 1, x1 = cur + len - 1;
+      const corners = [vertex(x0, 1 - edge), vertex(x1, 1 - edge), vertex(x1, edge), vertex(x0, edge)];
+      stp.prints.push({ pi, pick: { si: stp.si, fi: pi - data.series[stp.si].from }, corners });
+      put(pi, len);
+    }
     put(last, MM.pitch);
     // plain leader after the tail label, up to where the film bends away
     const flatEnd = arcB[k] * MMW;
@@ -263,7 +290,7 @@ export function spineScene({ renderer, scene, camera, data, imgs, fog }) {
   const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   const visW = clamp(camera.aspect * 2.9, 2.3, 4.8), d0 = visW / 2 / (tan * camera.aspect);
   const pxPerMM = renderer.getDrawingBufferSize(new THREE.Vector2()).x / (visW * MMW);
-  const atlas = filmAtlas(sizes, imgs, renderer, data.edge, clamp(Math.ceil(pxPerMM * 1.1), 8, 14), labels);
+  const atlas = filmAtlas(sizes, imgs, renderer, data.edge, clamp(Math.ceil(pxPerMM * 1.1), 8, 14), labels, invalidate);
   const mat = new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
     alphaToCoverage: true,
@@ -375,7 +402,8 @@ export function spineScene({ renderer, scene, camera, data, imgs, fog }) {
     if (k < STOPS - 1) { segs.push({ k, kind: 'move', a: tot, b: tot + MOVE }); tot += MOVE; }
   });
   const panAt = (k, e) => cx[k] + readDir(k) * (-reachA[k] + (reachA[k] + reachB[k]) * e);  // e: 0 head … 1 tail
-  const station = new Follow(0.8, 1, 0), panS = new Follow(0.9, 1, panAt(0, 0));
+  const track = new CameraTrack();
+  let visible = [];
   // at a stop the camera stands a little to one side and above the film, always the same side, and the horizon
   // stays level. Going from one roll to the next it only drops and draws back a little: no turning, no tilting and
   // no drift of its own, since a camera that rotates while the reader scrolls is what makes people feel sick
@@ -389,17 +417,25 @@ export function spineScene({ renderer, scene, camera, data, imgs, fog }) {
   return {
     pages: tot + 0.4,
     marks,
-    update(dt, pr) {
+    frames(width, height) {
+      const surfaces = [];
+      for (const print of visible) {
+        if (!imgs.list[print.pi]) continue;
+        const surface = project(print.corners, camera, width, height);
+        if (surface) surfaces.push({ ...surface, pick: print.pick });
+      }
+      return surfaces;
+    },
+    update(dt, pr, cut) {
       atlas.flush(performance.now());
-      const t = pr * tot;
+      const t = track.follow(pr * tot, dt, cut);
       let sg = segs[segs.length - 1];
       for (const x of segs) if (t <= x.b) { sg = x; break; }
       const f = clamp((t - sg.a) / (sg.b - sg.a || 1), 0, 1);
-      let tSig, tPan;
-      // the sideways travel finishes early in a drop and the camera rests a moment at the head of a roll, so the
-      // spring that follows it has caught up and the roll's label is in view before the pan sets off along the frames
-      if (sg.kind === 'hold') { tSig = sg.k; tPan = panAt(sg.k, smooth(0.12, 1, f)); } else { const e = smooth(0, 1, f); tSig = sg.k + e; tPan = panAt(sg.k, 1) + (panAt(sg.k + 1, 0) - panAt(sg.k, 1)) * smooth(0, 0.75, f); }
-      const sig = station.step(tSig, dt), pan = panS.step(tPan, dt);
+      const k = sg.k;
+      const sig = sg.kind === 'hold' ? k : k + smooth(0, 1, f);
+      const pan = sg.kind === 'hold' ? panAt(k, smooth(0.12, 1, f))
+        : panAt(k, 1) + (panAt(k + 1, 0) - panAt(k, 1)) * smooth(0, 0.75, f);
       const fr = sig - Math.floor(sig), bump = Math.sin(Math.PI * fr) ** 2;
       const dist = d0 * (1 + 0.55 * bump);
       const ty = -sig * D - 0.25 * bump, tz = -0.5 * bump;
@@ -410,7 +446,10 @@ export function spineScene({ renderer, scene, camera, data, imgs, fog }) {
       mat.uniforms.uNear.value = d0 + 0.6; mat.uniforms.uFar.value = dist + 5;
       mat.uniforms.uFocus.value.set(pan, ty, tz); mat.uniforms.uFocusAmt.value = (1 - bump) ** 2;
       const near = Math.round(sig);
-      return { cap: stops[clamp(near, 0, STOPS - 1)].cap, show: 1 - clamp(Math.abs(sig - near) * 3, 0, 1) };
+      const stop = stops[clamp(near, 0, STOPS - 1)];
+      const show = 1 - clamp(Math.abs(sig - near) * 3, 0, 1);
+      visible = show > 0.65 ? stop.prints || [] : [];
+      return { cap: stop.cap, show, progress: t / tot, moving: track.moving, axisY: 0.5 - LIFT * camera.aspect / visW };
     },
     dispose() { scene.remove(mesh, shadow); geo.dispose(); mat.dispose(); shadowMat.dispose(); fmap.dispose(); atlas.dispose(); camera.up.set(0, 1, 0); },
   };

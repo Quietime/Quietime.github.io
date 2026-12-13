@@ -1,6 +1,9 @@
 // Numerical checks for the motion models. Run with: node scripts/physics-check.mjs
 // Compares the simulations with the closed-form physics they are meant to follow.
 import { springEase, Spring, frameTime, substeps, STEP, MAX_FRAME } from '../site/src/physics/spring.js';
+import { CameraTrack } from '../site/src/physics/camera.js';
+import { Letter, LETTER_SPRING } from '../site/src/physics/letter.js';
+import { RACK, advancePrint, flowAcceleration, flowSpeed, softStop } from '../site/src/physics/pendulum.js';
 import { astro, refraction, squash, airMass, sunlight, koschmieder, mpLambda, dropSpeed, snowSpeed, lightCurve, starMagnitude, METEOR_K } from '../site/src/sky/astro.js';
 
 const pct = (x) => `${(x * 100).toFixed(2)}%`;
@@ -21,8 +24,8 @@ for (const zeta of [0.3, 0.62, 0.8]) {
   for (let t = 0; t < 4; t += 1 / 120) peak = Math.max(peak, s.step(1 / 120));
   const e = springEase(zeta); let peakE = 0;
   for (let t = 0; t <= 1; t += 0.0005) peakE = Math.max(peakE, e(t));
-  log(`   ζ=${zeta}: theory ${pct(theory)}, integrated ${pct(peak - 1)}, ease curve ${pct(peakE - 1)}`);
-  expect(Math.abs(peak - 1 - theory) < 0.01 && Math.abs(peakE - 1 - theory) < 0.01, `spring overshoot at ζ=${zeta} off by more than 1 point`);
+  log(`   ζ=${zeta}: theory ${pct(theory)}, sampled ${pct(peak - 1)}, ease curve ${pct(peakE - 1)}`);
+  expect(Math.abs(peak - 1 - theory) < 0.001 && Math.abs(peakE - 1 - theory) < 0.001, `spring overshoot at ζ=${zeta} off by more than 0.1 points`);
 }
 {
   // energy E = ½v² + ½ω²(x-x*)² must never grow for a damped oscillator
@@ -36,37 +39,38 @@ for (const zeta of [0.3, 0.62, 0.8]) {
 // 2. Darkroom prints: rigid-body pendulums, ω² = g L / (k² + L²)
 log('2. Darkroom prints, physical pendulums');
 const g = 9.8;
-const swing = (L, k2, { V = () => 0, S = 0.03, kappa = 0.008, zeta = 0.12, T = 12 } = {}) => {
-  const w0 = Math.sqrt((g * L) / (k2 + L * L)), K = L / (k2 + L * L), h = 1 / 240;
-  let th = 0.02, thv = 0, lastV = V(0), t = 0, crossings = [], prevTh = th;
-  const trace = [];
-  for (; t < T; t += h) {
-    const v = V(t), a = (v - lastV) / h; lastV = v;
-    const rel = v - thv * L * Math.cos(th);
-    thv += (K * (S * a * Math.cos(th) - g * Math.sin(th)) - 2 * zeta * w0 * thv + (kappa * rel * Math.abs(rel)) / L) * h;
-    th += thv * h;
-    if (prevTh > 0 && th <= 0) crossings.push(t);
-    prevTh = th; trace.push([t, th]);
+const swing = (L, k2, V = () => 0) => {
+  const w0 = Math.sqrt((g * L) / (k2 + L * L));
+  const it = { L, k2, wTh: w0, th: 0.002, thv: 0, phi0: 0 };
+  const trace = [], crossings = [];
+  let prev = V(0);
+  for (let t = 0; t < 12; t += STEP) {
+    const speed = flowSpeed(V(t)), before = it.th;
+    advancePrint(it, STEP, speed, flowAcceleration(speed - prev, STEP), t);
+    if (before > 0 && it.th <= 0) crossings.push(t + STEP * before / (before - it.th));
+    prev = speed;
+    trace.push([t, it.th]);
   }
   return { w0, crossings, trace };
 };
 for (const [name, W2, H2, thread, corner] of [['two pegs, 1.37 × 0.95', 1.37, 0.95, 0, false], ['bulldog on a 0.25 thread', 1.37, 0.95, 0.25, false], ['one corner', 1.37, 0.95, 0, true]]) {
   const L = corner ? Math.hypot(W2, H2) / 2 : thread + H2 / 2;
   const k2 = corner ? (W2 * W2 + H2 * H2) / 12 : (H2 * H2) / 12;
-  const { w0, crossings } = swing(L, k2, { zeta: 0.0 });
+  const { w0, crossings } = swing(L, k2);
+  const damped = w0 * Math.sqrt(1 - RACK.damping ** 2) / (2 * Math.PI);
   const period = (crossings[crossings.length - 1] - crossings[0]) / (crossings.length - 1);
-  log(`   ${name}: theory ${(w0 / 2 / Math.PI).toFixed(3)} Hz, simulated ${(1 / period).toFixed(3)} Hz`);
-  expect(near(1 / period, w0 / 2 / Math.PI, 0.01), `${name}: pendulum frequency off by more than 1%`);
+  log(`   ${name}: theory ${(damped).toFixed(3)} Hz, simulated ${(1 / period).toFixed(3)} Hz`);
+  expect(near(1 / period, damped, 0.01), `${name}: pendulum frequency off by more than 1%`);
 }
 {
-  // the rack moves toward the camera at 4 units/s (the camera follows the scroll on a critically damped 0.9 Hz
-  // spring), then the scroll stops dead
-  const f = 2 * Math.PI * 0.9;
-  let x = 0, v = 0, target = 0;
+  const camera = new CameraTrack(2.1);
   const speeds = [];
-  for (let t = 0; t < 12; t += 1 / 240) { target += (t < 1.5 ? 4 : 0) / 240; v += (-f * f * (x - target) - 2 * f * v) / 240; x += v / 240; speeds.push(v); }
-  const V = (t) => speeds[Math.min(speeds.length - 1, Math.round(t * 240))];
-  const { trace } = swing(0.475, 0.95 * 0.95 / 12, { V });
+  for (let t = STEP; t <= 12; t += STEP) {
+    camera.follow(4 * Math.min(t, 1.5), STEP, false);
+    speeds.push(camera.v);
+  }
+  const V = (t) => speeds[Math.min(speeds.length - 1, Math.round(t / STEP))];
+  const { trace } = swing(0.475, 0.95 ** 2 / 12, V);
   const lean = trace.filter(([t]) => t > 1.2 && t < 1.5).map(([, th]) => th).pop();
   let peak = 0, settle = 0;
   for (const [t, th] of trace) if (t > 1.5) { peak = Math.max(peak, Math.abs(th)); if (Math.abs(th) > (0.5 * Math.PI) / 180) settle = t - 1.5; }
@@ -74,13 +78,17 @@ for (const [name, W2, H2, thread, corner] of [['two pegs, 1.37 × 0.95', 1.37, 0
   expect(peak < (10 * Math.PI) / 180 && settle < 6, 'prints swing too far or ring too long after a stop');
 }
 
-// 3. Title card letters: after a push each letter returns on its spring (f = 2.2 Hz, ζ = 0.45); the overshoot of a
+// 3. Title card letters: after a push each letter returns on its spring. The overshoot of a
 //    released displacement is e^(−ζπ/√(1−ζ²)) of it
 log('3. Title card letters, the push spring');
 {
-  const w = 2 * Math.PI * 2.2, z = 0.45, h = STEP;
-  let x = 40, v = 0, low = 0;
-  for (let t = 0; t < 3; t += h) { v += (-w * w * x - 2 * z * w * v) * h; x += v * h; low = Math.min(low, x); }
+  const letter = new Letter(), z = LETTER_SPRING.zeta;
+  letter.horizontal.x = 40;
+  let low = 0;
+  for (let t = 0; t < 3; t += STEP) {
+    letter.step(STEP);
+    low = Math.min(low, letter.horizontal.x);
+  }
   const theory = Math.exp((-z * Math.PI) / Math.sqrt(1 - z * z)) * 40;
   log(`   a letter pushed 40 px swings back past rest by ${(-low).toFixed(1)} px; theory ${theory.toFixed(1)} px`);
   expect(near(-low, theory, 0.03), 'the letter spring overshoots differently from theory');
@@ -98,7 +106,7 @@ log('4. Frame rate');
   };
   const ref = run(240), worst = Math.max(...[120, 60, 20, 7].map((f) => Math.abs(run(f) - ref)));
   log(`   position after 2 s at 120/60/20/7 fps differs from 240 fps by at most ${worst.toExponential(1)}`);
-  expect(worst < 1e-3, 'motion depends on the frame rate');
+  expect(worst < 1e-11, 'motion depends on the frame rate');
   expect(substeps(MAX_FRAME) * STEP >= MAX_FRAME - 1e-9 && MAX_FRAME / substeps(MAX_FRAME) <= STEP + 1e-12, 'sub-steps longer than 1/240 s');
   expect(frameTime(5000, 0) === MAX_FRAME, 'a long stall is not capped');
 }
@@ -106,16 +114,15 @@ log('4. Frame rate');
 // 5. Darkroom soft stop against the old hard clamp: the print's visible angular speed (Δθ per step) must not jump
 log('5. Darkroom soft stop');
 {
-  const stop = (x, edge, v) => { const o = Math.abs(x) - edge; return o > 0 ? -Math.sign(x) * 900 * o * o - 40 * o * v : 0; };
   const L = 0.475, k2 = (0.95 * 0.95) / 12, K = L / (k2 + L * L), w = Math.sqrt((9.8 * L) / (k2 + L * L));
-  // the strongest push a scroll can give (acceleration capped at 60, scaled by S = 0.03), on a swing already
+  // the strongest push the rack transmits, on a swing already
   // moving at 5 rad/s, about five times what any scroll produces
-  const maxPush = K * 0.03 * 60;
+  const maxPush = K * RACK.coupling * RACK.acceleration;
   const run = (soft) => {
     let th = 0, v = 5, peak = 0, jump = 0, seen = 5;
     for (let t = 0; t < 4; t += STEP) {
       const push = t < 1 ? maxPush : 0, prevTh = th;
-      v += (push - K * 9.8 * Math.sin(th) - 2 * 0.12 * w * v + (soft ? stop(th, 0.35, v) : 0)) * STEP;
+      v += (push - K * 9.8 * Math.sin(th) - 2 * RACK.damping * w * v + (soft ? softStop(th, 0.35, v) : 0)) * STEP;
       th = soft ? Math.max(-0.7, Math.min(0.7, th + v * STEP)) : Math.max(-0.5, Math.min(0.5, th + v * STEP));
       const obs = (th - prevTh) / STEP; jump = Math.max(jump, Math.abs(obs - seen)); seen = obs; peak = Math.max(peak, Math.abs(th));
     }

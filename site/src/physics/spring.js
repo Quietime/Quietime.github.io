@@ -24,7 +24,7 @@ export function springEase(zeta = 0.7) {
   return (t) => (t >= 1 ? 1 : 1 - Math.exp(-zeta * w * t) * (Math.cos(wd * t) + k * Math.sin(wd * t)));
 }
 
-/** Integration sub-step: every simulation on the site advances in steps no longer than this. */
+/** Maximum integration step for the nonlinear pendulums. Linear springs have a closed form. */
 export const STEP = 1 / 240;
 /**
  * Seconds since the last frame, for a simulation. Low frame rates are integrated in full (more sub-steps), so a slow
@@ -36,28 +36,52 @@ export const frameTime = (now, last) => Math.min(MAX_FRAME, Math.max(0, (now - l
 /** n sub-steps of at most STEP covering dt. */
 export const substeps = (dt) => Math.max(1, Math.ceil(dt / STEP));
 
-/** A spring integrated in real time (semi-implicit Euler with sub-steps of at most 1/240 s). */
+/** Exact response over one interval. Changing the target preserves both position and velocity. */
 export class Spring {
   constructor({ freq = 2, zeta = 0.7, value = 0 } = {}) {
+    if (!(freq > 0 && zeta >= 0 && Number.isFinite(freq + zeta))) throw new RangeError('Invalid spring');
     this.w = 2 * Math.PI * freq;
     this.z = zeta;
     this.x = value;
-    Object.defineProperty(this, 'y', { get: () => this.x, set: (v) => { this.x = v; } });
     this.v = 0;
     this.target = value;
   }
-  step(dt) {
-    const n = substeps(dt);
-    const h = dt / n;
-    for (let i = 0; i < n; i++) {
-      const a = -this.w * this.w * (this.x - this.target) - 2 * this.z * this.w * this.v;
-      this.v += a * h;
-      this.x += this.v * h;
+  step(dt, target = this.target) {
+    this.target = target;
+    if (dt <= 0 || (this.x === target && this.v === 0)) return this.x;
+    const { w, z, v } = this, b = z * w, y = this.x - target;
+    // C and S already contain the exponential decay. Avoid cosh/sinh overflow in the overdamped case.
+    let C, S;
+    if (z === 1) {
+      C = Math.exp(-w * dt);
+      S = C * dt;
+    } else if (z < 1) {
+      const d = w * Math.sqrt(1 - z * z), decay = Math.exp(-b * dt);
+      C = decay * Math.cos(d * dt);
+      S = decay * Math.sin(d * dt) / d;
+    } else {
+      const d = w * Math.sqrt(z * z - 1);
+      const slow = Math.exp(-w * w * dt / (b + d)), fast = Math.exp(-(b + d) * dt);
+      C = (slow + fast) / 2;
+      S = (slow - fast) / (2 * d);
     }
+    this.x = target + y * C + (v + b * y) * S;
+    this.v = v * C - (w * w * y + b * v) * S;
     return this.x;
   }
-  /** Jump to the target (reduced motion). */
-  snap() { this.x = this.target; this.v = 0; return this.x; }
+  /** A scrolling target travels between samples. Solve in its moving frame, including the steady drag offset. */
+  track(dt, target) {
+    if (dt < 1e-5 || target === this.target) return this.step(dt, target);
+    const speed = (target - this.target) / dt, lag = 2 * this.z * speed / this.w;
+    this.v -= speed;
+    this.step(dt, this.target - lag);
+    this.v += speed;
+    this.x += speed * dt;
+    this.target = target;
+    return this.x;
+  }
+  /** Jump to the target without carrying velocity across a cut. */
+  snap(target = this.target) { this.x = this.target = target; this.v = 0; return this.x; }
   /** True once the spring sits at its target and has stopped moving (to within `eps`), so a loop can sleep. */
-  atRest(eps = 0.01) { return Math.abs(this.x - this.target) < eps && Math.abs(this.v) < eps; }
+  atRest(eps = 0.01, speed = eps) { return Math.abs(this.x - this.target) < eps && Math.abs(this.v) < speed; }
 }
