@@ -1,9 +1,9 @@
 {
-  "name": "quietime-studio",
+  "name": "portfolio-starter",
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Quietime 静夜工作室 photography website",
+  "description": "Studio 影像工作室 photography website",
   "scripts": {
     "admin": "node scripts/admin.mjs",
     "images": "node scripts/images.mjs",

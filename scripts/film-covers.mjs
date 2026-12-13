@@ -9,11 +9,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
-import { ROOT, resolveImage } from './content.mjs';
+import { ROOT, resolveImage, parseBili } from './content.mjs';
+import { videoKey } from './bili-data.mjs';
 
 const only = process.argv.slice(2);
 const { films = [] } = JSON.parse(await fs.readFile(path.join(ROOT, 'content/films.json'), 'utf8'));
-const { edge_code: edge = 'QUIETIME 400' } = JSON.parse(await fs.readFile(path.join(ROOT, 'content/settings.json'), 'utf8'));
+const { edge_code: edge = 'FILM 400', name = 'Studio', name_zh = '' } = JSON.parse(await fs.readFile(path.join(ROOT, 'content/settings.json'), 'utf8'));
 const font = (f) => pathToFileURL(path.join(ROOT, 'node_modules/@fontsource', f)).href;
 const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
@@ -46,30 +47,47 @@ const page = (f, n, still) => `<!doctype html><html><head><meta charset="utf-8">
 </style></head><body>
 <img class="still" src="${pathToFileURL(still).href}" alt="">
 <div class="shade"></div>
-<div class="edge"><span>${esc(edge)} ▸ ${String(n).padStart(2, '0')}</span><b>火星演唱会 · MARS CONCERT</b></div>
+<div class="edge"><span>${esc(edge)} ▸ ${String(n).padStart(2, '0')}</span><b>${esc([name_zh, name].filter(Boolean).join(' · '))}</b></div>
 <div class="words">
   <div class="city"><span class="zh">${esc(f.city_zh)}</span><span class="en">${esc((f.city_en || '').toUpperCase())}</span></div>
   <div class="when"><span class="date">${esc(f.date)}</span>${f.show_zh ? `<span class="show">${esc(f.show_zh)}<i>${esc((f.show_en || '').toUpperCase())}</i></span>` : ''}</div>
   ${f.kind_zh ? `<div class="kind">${esc(f.kind_zh)}<i>${esc(f.kind_en)}</i></div>` : ''}
 </div></body></html>`;
 
-const browser = await chromium.launch();
-const tab = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
-const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'covers-'));
-let made = 0;
+const jobs = [];
 for (const [i, f] of films.entries()) {
-  if (only.length && !only.includes(f.bvid)) continue;
-  const still = f.still && resolveImage(f.still, 'content/films');
-  if (!still || !f.bvid) continue;
-  const html = path.join(tmp, `${f.bvid}.html`);
-  await fs.writeFile(html, page(f, i + 1, path.join(ROOT, still)));
-  await tab.goto(pathToFileURL(html).href);
-  await tab.evaluate(async () => { await document.fonts.ready; await Promise.all([...document.images].map((im) => im.decode().catch(() => {}))); });
-  const out = path.join(ROOT, 'content/films', `${f.bvid}.jpg`);
-  await tab.screenshot({ path: out, type: 'jpeg', quality: 88 });
-  made += 1;
-  console.log(`covers: ${path.relative(ROOT, out)}  ${f.city_zh} ${f.date} ${f.show_zh || ''} ${f.kind_zh || ''}`);
+  if (!f.still) continue;
+  const ref = parseBili(f.bvid);
+  if (!ref || (only.length && !only.includes(f.bvid) && !only.includes(videoKey(ref)))) continue;
+  const still = resolveImage(f.still, 'content/films');
+  if (!still) continue;
+  const file = path.join(ROOT, still);
+  if (await fs.realpath(file) !== file) throw new Error('Use a local image for the film still');
+  const key = videoKey(ref) + (ref.p > 1 ? `-p${ref.p}` : '');
+  jobs.push({f, i, file, key});
 }
-await browser.close();
-await fs.rm(tmp, { recursive: true, force: true });
-console.log(`covers: ${made} made`);
+
+if (jobs.length) {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'covers-'));
+  let browser;
+  try {
+    browser = await chromium.launch();
+    const tab = await browser.newPage({viewport: {width: 1920, height: 1080}});
+    for (const {f, i, file, key} of jobs) {
+      const html = path.join(tmp, `${key}.html`);
+      await fs.writeFile(html, page(f, i + 1, file));
+      await tab.goto(pathToFileURL(html).href);
+      await tab.evaluate(async () => {
+        await document.fonts.ready;
+        await Promise.all([...document.images].map(im => im.decode()));
+      });
+      const out = path.join(ROOT, 'content/films', `${key}.jpg`);
+      await tab.screenshot({path: out, type: 'jpeg', quality: 88});
+      console.log(`covers: ${path.relative(ROOT, out)}`);
+    }
+  } finally {
+    await browser?.close();
+    await fs.rm(tmp, {recursive: true, force: true});
+  }
+}
+console.log(`covers: ${jobs.length} made`);

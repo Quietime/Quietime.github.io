@@ -18,8 +18,12 @@ const read = async (p) => JSON.parse(await fs.readFile(path.join(ROOT, p), 'utf8
 export function resolveImage(value, entryDir) {
   if (!value) return null;
   const v = String(value).trim();
-  const rel = v.startsWith('/') ? v.slice(1) : path.posix.join(entryDir, v);
-  return path.posix.normalize(rel);
+  if (!v) return null;
+  const rel = path.posix.normalize(v.startsWith('/') ? v.slice(1) : path.posix.join(entryDir, v));
+  if (v.includes('\\') || v.includes('\0') || ![entryDir, 'content/uploads'].some(dir => rel.startsWith(dir + '/'))) {
+    throw new Error(`Media for ${entryDir} must be in that folder or content/uploads`);
+  }
+  return rel;
 }
 
 // pick(obj, 'title', 'en') -> obj.title_en, then obj.title_zh, then obj.title
@@ -54,22 +58,26 @@ export async function loadContent(lang = 'zh') {
     });
   }
   series.sort((a, b) => a.order - b.order || a.slug.localeCompare(b.slug));
-  const name = S.name || 'Quietime';
-  const nameZh = S.name_zh || '静夜工作室';
+  const coordinate = value => {
+    if (value == null || String(value).trim() === '') return null;
+    return Number.isFinite(Number(value)) ? Number(value) : null;
+  };
+  const name = S.name?.trim() || 'Studio';
+  const nameZh = S.name_zh?.trim() || '';
   return {
     site: {
-      name, nameZh, title: `${name} ${nameZh}`,
+      name, nameZh, title: [name, nameZh].filter(Boolean).join(' '),
       description: pick(S, 'description', lang),
-      url: S.url || 'https://quietime.github.io/',
+      url: S.url || 'https://example.com/',
       statement: pick(S, 'statement', lang).split('\n').filter(Boolean),
-      edgeCode: S.edge_code || 'QUIETIME 400',
+      edgeCode: S.edge_code || 'FILM 400',
       samples: Boolean(S.samples),
     },
     // where the studio is: the title card shows the sky and weather there (sky/, hero.js)
     sky: {
       city: pick(S, 'studio_city', lang),
-      lat: Number.isFinite(Number(S.studio_lat)) && S.studio_lat !== '' ? Number(S.studio_lat) : 31.299,
-      lon: Number.isFinite(Number(S.studio_lon)) && S.studio_lon !== '' ? Number(S.studio_lon) : 120.5853,
+      lat: coordinate(S.studio_lat),
+      lon: coordinate(S.studio_lon),
     },
     contact: {
       wechat: S.wechat || '', email: S.email || '', copyright: S.copyright || '',
@@ -79,8 +87,8 @@ export async function loadContent(lang = 'zh') {
       faq: (S.faq || []).map((q) => ({ q: pick(q, 'q', lang), a: pick(q, 'a', lang) })).filter((q) => q.q),
     },
     music: {
-      on: S.music_on !== false,
-      file: S.music_file ? resolveImage(S.music_file, 'content/uploads') : '',
+      on: S.music_on === true,
+      file: S.music_on === true && S.music_file ? resolveImage(S.music_file, 'content/uploads') : '',
       volume: Math.min(100, Math.max(5, Number(S.music_volume ?? 40))) / 100,
     },
     socials: (S.socials || []).filter((s) => s && s.label),

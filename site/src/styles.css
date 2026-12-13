@@ -1,4 +1,4 @@
-/* Quietime 静夜工作室
+/* Studio 影像工作室
    Concept: ink on rice paper, shot on film. A cool grey-white paper ground, ink text, one vermilion (the seal) for
    states and the current page. The film's own orange stays only on its edge codes. Films and the footer turn into a
    room of ink-dark. Typefaces: Noto Serif SC for everything read, Anton for the title, Barlow Condensed for edge codes. */
@@ -201,7 +201,7 @@ html:not(.gl) .cap { display: none; }
 /* at night the sky inside the letters is close to the colour of the page; a faint pale edge keeps the word legible */
 html[data-sky="dark"] .hero.sky-on .h-title { -webkit-text-stroke: 1.5px rgba(231, 226, 215, .34); }
 .hero { color: var(--fg); }
-/* the seal: a vermilion square with 静夜 in two lines, set beside the one line under the title like a signature.
+/* the seal: a vermilion square with 影像 in two lines, set beside the one line under the title like a signature.
    It is the only place the Chinese name appears on the title card */
 .h-seal { flex: none; display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
   width: 46px; height: 46px; background: var(--seal); color: #F2ECE2; border-radius: 3px; font-family: var(--f-serif); font-weight: 500;
@@ -211,7 +211,7 @@ html[data-sky="dark"] .hero.sky-on .h-title { -webkit-text-stroke: 1.5px rgba(23
 html[data-sky="dark"] .hdr:not(.is-solid) { --fg: var(--room-ink); --fg-2: var(--room-ink-2); color: var(--room-ink); }
 .h-row { display: flex; align-items: center; gap: 18px; margin-top: 18px; }
 .h-st { margin: 0; max-width: 34em; font-family: var(--f-serif); font-size: clamp(16px, 1.45vw, 21px); line-height: 1.7; letter-spacing: .08em; color: var(--fg); text-wrap: balance; }
-/* the home page's title card already carries the name, so the header shows only the moon and Quietime there */
+/* the home page's title card already carries the name, so the header shows only the moon and Studio there */
 html[data-page="home"] .brand-zh { display: none; }
 .h-hint { position: absolute; right: var(--gut); bottom: 7vh; margin: 0; font-family: var(--f-edge); font-weight: 500; font-size: 13px; letter-spacing: .2em; color: var(--fg-2); }
 .h-sec { z-index: 2; padding: var(--sec) 0 0; }
@@ -750,3 +750,12 @@ html.in-room, html[data-theme-base="room"] { --err: #F08A74; }
 .run-skip.is-on { opacity: .92; transform: none; pointer-events: auto; }
 .run-skip:hover { opacity: 1; color: var(--accent); }
 html:not(.gl) .run-skip { display: none; }
+
+/* A portfolio with no published material still has complete, navigable pages. */
+.portfolio-empty {
+  min-height: 70svh;
+  padding-inline: clamp(22px, 6vw, 104px);
+  padding-bottom: clamp(60px, 12vh, 160px);
+}
+.portfolio-empty .page-head { padding-inline: 0; }
+.portfolio-empty .lede { margin-block: 2rem; }

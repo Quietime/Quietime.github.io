@@ -8,7 +8,16 @@ import { ROOT, resolveImage, parseBili } from './content.mjs';
 const errors = [], warnings = [];
 const err = (file, msg) => errors.push(`${file}: ${msg}`);
 const warn = (file, msg) => warnings.push(`${file}: ${msg}`);
-const exists = async (rel) => { try { await fs.access(path.join(ROOT, rel)); return true; } catch { return false; } };
+async function exists(rel) {
+  const file = path.join(ROOT, rel);
+  try {
+    if (await fs.realpath(file) !== file) {
+      err(rel, 'use files in the content directory instead of symbolic links');
+      return false;
+    }
+    return (await fs.stat(file)).isFile();
+  } catch { return false; }
+}
 async function readJSON(rel) {
   try { return JSON.parse(await fs.readFile(path.join(ROOT, rel), 'utf8')); } catch (e) {
     err(rel, e.code === 'ENOENT' ? 'file is missing' : `not valid JSON (${e.message})`);
@@ -19,19 +28,31 @@ const LAYOUTS = ['wide', 'right', 'left', 'small', 'pair'];
 const isUrl = (u) => /^(https?:\/\/|mailto:|tel:)/i.test(String(u || '').trim());
 
 // site settings
+function siteAddress(value) {
+  if (typeof value !== 'string' || !/^https:\/\/[^\s<>"?#&\\]+\/$/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return Boolean(url.hostname) && !url.username && !url.password;
+  } catch { return false; }
+}
+
 const S = await readJSON('content/settings.json');
 if (S) {
   const f = 'content/settings.json';
-  if (!S.name) err(f, 'name is empty');
-  if (!/^https:\/\/.+\/$/.test(S.url || '')) err(f, `url must be the site address ending in "/", got "${S.url || ''}"`);
-  if (S.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(S.email)) err(f, `email "${S.email}" is not an email address`);
+  if (typeof S.name !== 'string' || !S.name.trim()) err(f, 'name is empty');
+  if (!siteAddress(S.url)) err(f, 'url must be a public HTTPS address ending in "/" without credentials, query or fragment');
+  if (S.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(S.email)) err(f, 'email is not a valid email address');
   if (S.music_volume != null && !(Number(S.music_volume) >= 0 && Number(S.music_volume) <= 100)) err(f, 'music_volume must be 0–100');
+  const has = x => x != null && String(x).trim() !== '';
+  if (has(S.studio_lat) !== has(S.studio_lon)) err(f, 'configure both studio_lat and studio_lon or leave both empty');
   for (const k of ['wechat_qr', 'music_file']) {
+    if (k === 'music_file' && !S.music_on) continue;
     const rel = S[k] && resolveImage(S[k], 'content/uploads');
+    if (k === 'music_file' && rel && !/\.(mp3|m4a|ogg|wav|webm|aac|flac|opus)$/i.test(rel)) err(f, 'music_file must be an audio file');
     if (rel && !(await exists(rel))) err(f, `${k} points to "${S[k]}", which does not exist`);
   }
-  if (S.studio_lat != null && S.studio_lat !== '' && !(Math.abs(Number(S.studio_lat)) <= 90)) err(f, `studio_lat "${S.studio_lat}" is not a latitude (−90 to 90)`);
-  if (S.studio_lon != null && S.studio_lon !== '' && !(Math.abs(Number(S.studio_lon)) <= 180)) err(f, `studio_lon "${S.studio_lon}" is not a longitude (−180 to 180)`);
+  if (has(S.studio_lat) && !(Math.abs(Number(S.studio_lat)) <= 90)) err(f, 'studio_lat must be a latitude (−90 to 90)');
+  if (has(S.studio_lon) && !(Math.abs(Number(S.studio_lon)) <= 180)) err(f, 'studio_lon must be a longitude (−180 to 180)');
   (S.socials || []).forEach((s, i) => { if (s?.url && !isUrl(s.url)) warn(f, `socials[${i}] (${s.label}) "${s.url}" is not a web, mail or phone link and will not be shown`); });
   if (S.form_endpoint && !/^https:\/\//i.test(S.form_endpoint)) warn(f, 'form_endpoint must start with https:// to be used');
   for (const k of ['description', 'statement', 'about_intro', 'contact_lede']) if (S[`${k}_zh`] && !S[`${k}_en`]) warn(f, `${k}_en is empty; the English pages show the Chinese text`);
@@ -77,7 +98,7 @@ for (const d of dirs) {
   }
   if (!e.draft && frames.length) published += 1;
 }
-if (!published) err('content/series', 'no published series; the home page and works page would be empty');
+// New portfolios and all-draft collections have a dedicated empty state.
 
 for (const w of warnings) console.warn(`  warning  ${w}`);
 if (errors.length) {

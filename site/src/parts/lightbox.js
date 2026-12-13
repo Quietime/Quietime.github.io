@@ -3,7 +3,7 @@ import { root, reduce, $, U, lenis } from '../core.js';
 import PhotoSwipeLightbox from 'photoswipe/lightbox';
 
 export default function photoLightbox(gallery, children) {
-  const edgeCode = ($('[data-edge]')?.firstChild?.textContent || 'QUIETIME 400').trim();
+  const edgeCode = ($('[data-edge]')?.firstChild?.textContent || 'FILM 400').trim();
   const lightbox = new PhotoSwipeLightbox({
     gallery,
     children,

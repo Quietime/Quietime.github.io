@@ -133,6 +133,11 @@ if (content.music.file && (await exists(path.join(ROOT, content.music.file)))) {
   await fs.copyFile(path.join(ROOT, content.music.file), path.join(ROOT, 'site/public/media', name));
   media.music = `media/${name}`;
 }
+// Switching to an empty project must also retire generated audio.
+const mediaDir = path.join(ROOT, 'site/public/media');
+for (const file of await fs.readdir(mediaDir).catch(e => { if (e.code !== 'ENOENT') throw e; return []; })) {
+  if (/^music\.[a-z0-9]+$/i.test(file) && media.music !== `media/${file}`) await fs.unlink(path.join(mediaDir, file));
+}
 await fs.writeFile(path.join(ROOT, '.cache/media.json'), JSON.stringify(media));
 
 // Brand assets: favicon, touch icon, social card.

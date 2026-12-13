@@ -8,17 +8,24 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, devices } from 'playwright';
-import { ROOT } from './content.mjs';
+import { ROOT, loadContent } from './content.mjs';
 
 const DIST = path.join(ROOT, 'dist');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.png': 'image/png',
   '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json', '.xml': 'application/xml', '.txt': 'text/plain', '.webmanifest': 'application/manifest+json', '.mp3': 'audio/mpeg' };
 const server = http.createServer(async (req, res) => {
-  let p = decodeURIComponent(req.url.split('?')[0]); if (p.endsWith('/')) p += 'index.html';
-  try { const body = await fs.readFile(path.join(DIST, p)); res.writeHead(200, { 'content-type': TYPES[path.extname(p)] || 'application/octet-stream' }); res.end(body); }
-  catch { res.writeHead(404); res.end(); }
-}).listen(0);
-const base = `http://localhost:${server.address().port}/`;
+  try {
+    const request = decodeURIComponent(req.url.split('?')[0]);
+    const p = path.resolve(DIST, '.' + request + (request.endsWith('/') ? 'index.html' : ''));
+    if (!p.startsWith(DIST + path.sep)) throw new Error('Outside dist');
+    const body = await fs.readFile(p);
+    res.writeHead(200, { 'content-type': TYPES[path.extname(p)] || 'application/octet-stream' });
+    res.end(body);
+  } catch { res.writeHead(404); res.end(); }
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const base = `http://127.0.0.1:${server.address().port}/`;
+const { sky } = await loadContent();
 
 const pages = (await fs.readdir(DIST)).filter((f) => f.endsWith('.html') && !f.includes('.ja.'));
 const launched = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -27,7 +34,10 @@ const WEATHER = JSON.stringify({ current: { weather_code: 2, cloud_cover: 30, vi
 const browser = {
   async newContext(opts) {
     const ctx = await launched.newContext(opts);
-    await ctx.route('**/api.open-meteo.com/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: WEATHER }));
+    await ctx.route('**/api.open-meteo.com/**', route => {
+      if (sky.lat == null || sky.lon == null) bad('weather', 'request issued without studio coordinates');
+      return route.fulfill({ status: 200, contentType: 'application/json', body: WEATHER });
+    });
     return ctx;
   },
   close: () => launched.close(),
@@ -52,9 +62,13 @@ for (const [size, opts] of [['desktop', { viewport: { width: 1440, height: 900 }
       if (!(await page.locator('footer').first().isVisible())) bad(where, 'footer not visible at the bottom of the page');
       if (f.startsWith('contact') && size === 'desktop') {
         await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(300);
-        await page.locator('[data-send]').click();
-        const invalid = await page.locator('[aria-invalid="true"]').count();
-        if (invalid < 3) bad(where, `empty form submitted with only ${invalid} fields marked invalid`);
+        if (await page.locator('[data-contact-unconfigured]').count()) {
+          if (await page.locator('form[data-form]').count()) bad(where, 'unconfigured form collecting contact data');
+        } else {
+          await page.locator('[data-send]').click();
+          const invalid = await page.locator('[aria-invalid="true"]').count();
+          if (invalid < 3) bad(where, `empty form submitted with only ${invalid} fields marked invalid`);
+        }
       }
     } catch (e) { bad(where, e.message.split('\n')[0]); }
     for (const e of errors) bad(where, `error: ${e.slice(0, 160)}`);
@@ -79,8 +93,8 @@ for (const [size, opts] of [['desktop', { viewport: { width: 1440, height: 900 }
 // old Japanese addresses forward to the English page, keeping the hash
 {
   const ctx = await browser.newContext(), page = await ctx.newPage();
-  await page.goto(`${base}series-old-garden.ja.html#f3`); await page.waitForTimeout(800);
-  if (!page.url().endsWith('series-old-garden.en.html#f3')) bad('redirect', `old Japanese address ended at ${page.url()}`);
+  await page.goto(`${base}works.ja.html#f3`); await page.waitForTimeout(800);
+  if (!page.url().endsWith('works.en.html#f3')) bad('redirect', `old Japanese address ended at ${page.url()}`);
   await ctx.close();
 }
 // first visit: a Chinese browser stays on Chinese, any other language goes to English

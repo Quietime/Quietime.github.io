@@ -1,4 +1,4 @@
-// Quietime moon mark, rebuilt as layered vector so every layer can move.
+// Studio moon mark, rebuilt as layered vector so every layer can move.
 // Structure (back to front):
 //   9 wave bands (shadow side)  -> clipped by the moon disc
 //   9 wave bands (lit side)     -> clipped by disc ∩ the "lit" circle
