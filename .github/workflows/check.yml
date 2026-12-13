@@ -22,6 +22,15 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: node --test tests/*.test.mjs
+      # Keep the last usable metadata and covers when the upstream API is offline.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .cache/bili.json
+            .cache/bili
+          key: bili-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: bili-
       - uses: actions/cache@v4
         with:
           path: |

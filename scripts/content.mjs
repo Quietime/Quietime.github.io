@@ -6,8 +6,12 @@
 // falls back to Chinese, so a new language can be filled in gradually.
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { cachedPart, parseBili } from './bili-data.mjs';
 
-export const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+export { parseBili };
+
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = async (p) => JSON.parse(await fs.readFile(path.join(ROOT, p), 'utf8'));
 
 // Image values come either relative to the entry ("03.jpg") or from the repo root ("/content/films/x.jpg").
@@ -16,18 +20,6 @@ export function resolveImage(value, entryDir) {
   const v = String(value).trim();
   const rel = v.startsWith('/') ? v.slice(1) : path.posix.join(entryDir, v);
   return path.posix.normalize(rel);
-}
-
-// Accepts a BV id, a video URL, an "av" number, or the iframe embed code from Bilibili's share menu.
-export function parseBili(raw) {
-  const s = String(raw || '').trim();
-  if (!s) return null;
-  const bv = s.match(/BV[0-9A-Za-z]{10}/);
-  const av = s.match(/(?:[?&]aid=|\bav)(\d+)/i);
-  const p = Number((s.match(/[?&](?:p|page)=(\d+)/) || [])[1] || 1);
-  if (bv) return { bvid: bv[0], aid: null, p };
-  if (av) return { bvid: null, aid: av[1], p };
-  return null;
 }
 
 // pick(obj, 'title', 'en') -> obj.title_en, then obj.title_zh, then obj.title
@@ -99,7 +91,7 @@ export async function loadContent(lang = 'zh') {
     },
     films: films.map((f) => {
       const ref = parseBili(f.bvid);
-      const meta = ref ? bili[ref.bvid || `av${ref.aid}`] || null : null;
+      const meta = ref ? cachedPart(bili, ref) : null;
       return {
         ref, meta,
         bvid: meta?.bvid || ref?.bvid || '',
