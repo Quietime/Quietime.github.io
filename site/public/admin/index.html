@@ -4,18 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>作品管理</title>
+<title>Quietime 管理后台</title>
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
 </head>
 <body>
 <script type="module">
-const config = await fetch('./config.yml', { cache: 'no-store' }).then(r => r.text());
-if (config.includes('OWNER/REPOSITORY')) {
-  document.body.textContent = '请先在 site/public/admin/config.yml 填写自己的 GitHub 仓库和站点地址。';
-} else {
-  const { init } = await import('./sveltia-cms.mjs');
-  init();
-}
+import { init } from './sveltia-cms.mjs';
+init();
 </script>
 </body>
 </html>

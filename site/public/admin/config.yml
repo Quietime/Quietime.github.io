@@ -1,10 +1,10 @@
-# Studio 影像工作室 管理后台（Sveltia CMS，兼容 Decap CMS 配置）
+# Quietime 静夜工作室 管理后台（Sveltia CMS，兼容 Decap CMS 配置）
 # 登录方式：选择“Sign In Using Access Token / 使用访问令牌登录”，填入 GitHub 个人访问令牌。
-# 请先填写自己的仓库和站点地址。保存会直接写入指定分支。
+# 每次保存都会提交到 main 分支，GitHub Actions 约两分钟后自动发布。
 # 文字分中文、English 两栏。英文留空时，网站会先显示中文。
 backend:
   name: github
-  repo: OWNER/REPOSITORY
+  repo: Quietime/quietime.github.io
   branch: main
   commit_messages:
     create: '新增 {{collection}}：{{slug}}'
@@ -13,10 +13,10 @@ backend:
     uploadMedia: '上传 {{path}}'
     deleteMedia: '删除 {{path}}'
 
-site_url: https://example.com
-display_url: https://example.com
+site_url: https://quietime.github.io
+display_url: https://quietime.github.io
 logo:
-  src: ../favicon.svg
+  src: /favicon.svg
 
 media_folder: content/uploads
 public_folder: /content/uploads
@@ -55,7 +55,7 @@ collections:
         widget: list
         required: false
         summary: '{{k_zh}}　{{v_zh}}'
-        hint: 例如相机型号、胶片或拍摄地点。画格数量会自动计算。
+        hint: 例如 相机 Leica M6，胶片 Portra 400，地点 吉林。画格数量会自动计算。
         fields:
           - { name: k_zh, label: 项目（中文）, widget: string }
           - { name: v_zh, label: 内容（中文）, widget: string }
@@ -101,22 +101,21 @@ collections:
         fields:
           - name: films
             label: 影片
-            required: false
             label_singular: 一部影片
             widget: list
             summary: '{{title_zh}}　{{bvid}}'
             fields:
               - { name: bvid, label: B站视频, widget: text, required: false, hint: 粘贴 BV 号、视频链接，或 B站“分享 → 嵌入代码”都可以。网站构建时会自动读取标题、封面、时长和播放量。留空时显示“整理中”。影像页显示全部影片，首页只显示前 4 部，排在第一的是首页大银幕。 }
-              - { name: title_zh, label: 片名（中文）, widget: string, hint: 即使外部服务暂时不可用也能显示片名 }
+              - { name: title_zh, label: 片名（中文）, widget: string, required: false, hint: 留空就用 B站 上的标题 }
               - { name: title_en, label: Title (English), widget: string, required: false }
-              - { name: kind_zh, label: 类型（中文）, widget: string, required: false, hint: 例如短片、纪录片或幕后花絮 }
+              - { name: kind_zh, label: 类型（中文）, widget: string, required: false, hint: 例如 2025 · HDR 全程、直拍、双机位混剪 }
               - { name: kind_en, label: Type (English), widget: string, required: false }
-              - { name: city_zh, label: 城市（中文）, widget: string, required: false, hint: 印在封面上，可留空 }
-              - { name: city_en, label: City (English), widget: string, required: false, hint: 封面上的英文地名，可留空 }
-              - { name: date, label: 拍摄日期, widget: string, required: false, hint: 可写年月或完整日期 }
-              - { name: show_zh, label: 场次（中文）, widget: string, required: false, hint: 可留空，例如第一幕 }
+              - { name: city_zh, label: 城市（中文）, widget: string, required: false, hint: 印在封面上，例如 苏州 }
+              - { name: city_en, label: City (English), widget: string, required: false, hint: 例如 SUZHOU }
+              - { name: date, label: 演出日期, widget: string, required: false, hint: 印在封面上，写成 2025.08.29；只知道月份就写 2025.03 }
+              - { name: show_zh, label: 场次（中文）, widget: string, required: false, hint: 可留空，例如 第一天、七夕 }
               - { name: show_en, label: Show (English), widget: string, required: false, hint: 例如 Day one }
-              - { name: still, label: 封面底图, widget: image, required: false, media_folder: /content/films/stills, public_folder: /content/films/stills, hint: 影片里的一帧，16:9。封面由它加上城市、日期、场次、类型生成；改了这些之后要重新生成封面（npm run covers） }
+              - { name: still, label: 封面底图, widget: image, required: false, media_folder: /content/films/stills, public_folder: /content/films/stills, hint: 影片里的一帧，16:9。封面由它加上城市、日期、场次、类型生成；改了这些之后要重新生成封面（npm run covers），可以让 Claude 来做 }
               - { name: cover, label: 封面, widget: image, required: false, hint: 生成好的封面。也可以直接上传一张做好的封面，那样就不需要底图。都留空就用 B站 封面 }
 
       - name: settings
@@ -131,18 +130,17 @@ collections:
           - { name: description_en, label: Description (English), widget: text, required: false }
           - { name: statement_zh, label: 片头的一句话（中文，可分行）, widget: text }
           - { name: statement_en, label: Opening line (English), widget: text, required: false }
-          - { name: studio_city_zh, label: 工作室所在城市（中文）, widget: string, required: false, hint: 首页的 STUDIO 按这里此刻的日出日落、月相和天气入场，并写在胶片边码上。坐标和城市会在公开页面中显示 }
+          - { name: studio_city_zh, label: 工作室所在城市（中文）, widget: string, required: false, hint: 首页的 QUIETIME 按这里此刻的日出日落、月相和天气入场，并写在胶片边码上，例如 上海 }
           - { name: studio_city_en, label: Studio city (English), widget: string, required: false }
-          - { name: studio_lat, label: 纬度, widget: number, value_type: float, required: false, hint: 北纬为正。留空以关闭天气请求，避免填写个人住址 }
-          - { name: studio_lon, label: 经度, widget: number, value_type: float, required: false, hint: 东经为正。纬度和经度应同时填写或同时留空 }
-          - { name: edge_code, label: 胶片边码文字, widget: string, hint: 印在每一格下方，例如 FILM 400 }
+          - { name: studio_lat, label: 纬度, widget: number, value_type: float, required: false, hint: 北纬为正，例如苏州 31.299；可在地图软件里查到 }
+          - { name: studio_lon, label: 经度, widget: number, value_type: float, required: false, hint: 东经为正，例如苏州 120.5853 }
+          - { name: edge_code, label: 胶片边码文字, widget: string, hint: 印在每一格下方，例如 QUIETIME 400 }
           - { name: wechat, label: 微信号, widget: string, required: false }
           - { name: email, label: 邮箱, widget: string, required: false }
           - { name: wechat_qr, label: 微信二维码, widget: image, required: false, media_folder: /content/uploads, public_folder: /content/uploads }
-          - { name: copyright, label: 版权声明, widget: string, required: false }
+          - { name: copyright, label: 版权声明, widget: string }
           - name: socials
             label: 社交平台
-            required: false
             label_singular: 一个平台
             widget: list
             summary: '{{label}}'
@@ -152,11 +150,10 @@ collections:
               - { name: url, label: 链接, widget: string, required: false }
           - { name: home_teaser_zh, label: 首页“关于”一格的话（中文）, widget: text, required: false }
           - { name: home_teaser_en, label: Home about frame (English), widget: text, required: false }
-          - { name: about_intro_zh, label: 关于页介绍（中文，段落之间空一行）, widget: text, required: false }
+          - { name: about_intro_zh, label: 关于页介绍（中文，段落之间空一行）, widget: text }
           - { name: about_intro_en, label: About (English), widget: text, required: false }
           - name: services
             label: 服务项目
-            required: false
             label_singular: 一项服务
             widget: list
             summary: '{{title_zh}}'
@@ -167,7 +164,7 @@ collections:
               - { name: text_en, label: Note (English), widget: string, required: false }
           - { name: contact_lede_zh, label: 联系页开头的一段话（中文）, widget: text, required: false }
           - { name: contact_lede_en, label: Contact intro (English), widget: text, required: false }
-          - { name: form_endpoint, label: 表单提交地址, widget: string, required: false, hint: 选填公开的 HTTPS 表单地址。只填邮箱时打开邮件客户端，两项都留空时隐藏表单。 }
+          - { name: form_endpoint, label: 表单提交地址, widget: string, required: false, hint: 可选。填 Formspree 或 Web3Forms 的地址后，访客可以直接在网页里提交；留空则会生成一封邮件。 }
           - name: process
             label: 合作流程
             label_singular: 一步
@@ -193,4 +190,4 @@ collections:
           - { name: music_on, label: 播放背景音乐, widget: boolean, required: false, hint: 访客第一次点击页面后淡入，右上角可以关闭 }
           - { name: music_file, label: 背景音乐文件, widget: file, required: false, media_folder: /content/uploads, public_folder: /content/uploads, hint: 可选，建议 MP3、5MB 以内、可以循环的曲子。留空则播放网站自带的氛围音乐。 }
           - { name: music_volume, label: 音量, widget: number, value_type: int, min: 5, max: 100, default: 40, required: false }
-          - { name: samples, label: 标注示例照片, widget: boolean, required: false, default: false }
+          - { name: samples, label: 目前使用示例照片, widget: boolean, required: false, hint: 换成自己的作品后关掉，示例说明就会消失 }

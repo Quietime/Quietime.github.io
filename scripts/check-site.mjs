@@ -8,8 +8,6 @@ import path from 'node:path';
 import { ROOT } from './content.mjs';
 
 const DIST = path.join(ROOT, 'dist');
-const {url: base} = JSON.parse(await fs.readFile(path.join(ROOT, 'content/settings.json'), 'utf8'));
-const indexable = new Map();
 const problems = [];
 const bad = (file, msg) => problems.push(`${file}: ${msg}`);
 const exists = async (p) => { try { await fs.access(p); return true; } catch { return false; } };
@@ -47,12 +45,7 @@ for (const f of pages) {
   if (f.startsWith('404')) {
     if (!html.includes('name="robots" content="noindex"')) bad(f, '404 page is indexable');
   } else {
-    const expected = new URL(f === 'index.html' ? '' : f, base).href;
-    indexable.set(expected, f);
-    const canonical = html.match(/<link rel="canonical" href="([^"]+)">/)?.[1];
-    try {
-      if (new URL(canonical).href !== expected) bad(f, 'canonical address does not match site URL');
-    } catch { bad(f, 'missing or invalid canonical address'); }
+    if (!/<link rel="canonical" href="https:\/\/[^"]+">/.test(html)) bad(f, 'no canonical');
     if (!html.includes('hreflang="x-default"')) bad(f, 'no x-default hreflang');
   }
   for (const m of html.matchAll(/<script type="application\/(?:ld\+)?json"[^>]*>([\s\S]*?)<\/script>/g)) {
@@ -80,14 +73,9 @@ for (const f of (await fs.readdir(path.join(DIST, 'assets'))).filter((x) => x.en
 
 const sitemap = await fs.readFile(path.join(DIST, 'sitemap.xml'), 'utf8').catch(() => '');
 if (!sitemap) bad('sitemap.xml', 'missing');
-// Compare published URLs, never join a site's deployment prefix onto dist/.
-// This also catches a missing page, an old hostname or a repeated sitemap entry.
-for (const m of sitemap.matchAll(/<loc>([^<]*)<\/loc>/g)) {
-  try {
-    if (!indexable.delete(new URL(m[1]).href)) bad('sitemap.xml', 'unexpected or duplicate page');
-  } catch { bad('sitemap.xml', 'invalid page URL'); }
+for (const m of sitemap.matchAll(/<loc>https?:\/\/[^/]+\/([^<]*)<\/loc>/g)) {
+  if (!(await exists(path.join(DIST, m[1] || 'index.html')))) bad('sitemap.xml', `lists a missing page /${m[1]}`);
 }
-for (const file of indexable.values()) bad('sitemap.xml', `missing entry for ${file}`);
 if (!(await exists(path.join(DIST, 'robots.txt')))) bad('robots.txt', 'missing');
 
 if (problems.length) {

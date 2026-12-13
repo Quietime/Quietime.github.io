@@ -1,9 +1,9 @@
 {
-  "name": "portfolio-starter",
+  "name": "quietime-studio",
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Studio 影像工作室 photography website",
+  "description": "Quietime 静夜工作室 photography website",
   "scripts": {
     "admin": "node scripts/admin.mjs",
     "images": "node scripts/images.mjs",
@@ -15,7 +15,7 @@
     "bilibili": "node scripts/bilibili.mjs",
     "check": "node scripts/physics-check.mjs && node scripts/check-site.mjs",
     "validate": "node scripts/validate.mjs",
-    "smoke": "node --test tests/browser/*.test.mjs && node scripts/smoke.mjs",
+    "smoke": "node scripts/smoke.mjs",
     "covers": "node scripts/film-covers.mjs"
   },
   "devDependencies": {

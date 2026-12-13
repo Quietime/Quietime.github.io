@@ -40,15 +40,6 @@ for (const L of LANGS) {
   const C = await loadContent(L.code);
   const { site, contact, socials, series, films, about, homeTeaser, music, sky } = C;
   const t = UI[L.code];
-  const empty = L.code === 'en'
-    ? { works: 'No photographs have been published yet.', gallery: 'No photographs have been published yet.',
-        films: 'No films have been published yet.', about: 'A studio introduction will appear here.',
-        contact: 'No contact details have been published.' }
-    : { works: '暂未发布摄影作品。', gallery: '暂未发布摄影作品。', films: '暂未发布短片。',
-        about: '暂未填写工作室介绍。', contact: '暂未公开联系方式。' };
-  const hasForm = Boolean(contact.email || /^https:\/\//i.test(contact.formEndpoint));
-  const hasContact = hasForm || contact.wechat || contact.qr || socials.some(s => safeUrl(s.url));
-  const seal = Array.from(site.nameZh || site.name).slice(0, 2).map(letter => `<i>${esc(letter)}</i>`).join('');
   const href = (name) => `${name}${L.suffix}.html`;
   const seriesHref = (s) => href(`series-${s.slug}`);
   // a series title moves from the works index (or the "next roll" link) to the top of its own page. The page title
@@ -235,18 +226,6 @@ ${rest.length ? `<ol class="film-cards">${rest.map((f) => `<li class="film-card"
     };
   };
 
-  function emptyPage(key) {
-    const title = t.nav[key];
-    const flag = key === 'contact' ? ' data-contact-unconfigured' : '';
-    return `${head({ key, title })}
-<main id="main" class="portfolio-empty"${flag}>
-<header class="page-head"><h1 data-split><span class="line"><span>${esc(title)}</span></span></h1>
-<p class="lede">${esc(empty[key])}</p></header>
-<a class="more" href="${href('index')}">${esc(t.home)}</a>
-</main>
-${footer()}`;
-  }
-
   // ── Home: a title card, then one strip of film, a stop for every series ──
   function home() {
     let from = 0;
@@ -284,7 +263,7 @@ ${footer()}`;
         cells.push(`<a class="cell cell-photo" href="${seriesHref(s)}#f${k + 1}" data-cursor="${esc(t.cursor.open)}" aria-label="${esc(s.title)} ${esc(t.frameN(k + 1))}"><span class="frame">${picture(f.src, { sizes: '(max-width: 860px) 90vw, 60vw', alt: f.caption })}</span><span class="cell-cap">${esc(f.caption)}</span>${cellEdge()}</a>`);
       });
     });
-    const title = site.name.toUpperCase();
+    const title = (site.name || 'Quietime').toUpperCase();
     const ld = {
       '@context': 'https://schema.org', '@type': 'ProfessionalService', additionalType: 'https://schema.org/Photograph',
       name: site.title, alternateName: [site.name, site.nameZh], description: site.description, url: site.url,
@@ -297,24 +276,24 @@ ${footer()}`;
 <section class="hero" data-hero aria-label="${esc(site.title)}">
 <p class="h-edge" data-hero-edge>${esc(sky.city || '')}</p>
 <h1 class="h-title" data-hero-title aria-label="${esc(site.name)} ${esc(site.nameZh)}">${esc(title)}</h1>
-<div class="h-row"><span class="h-seal" data-hero-seal aria-hidden="true">${seal}</span><p class="h-st">${site.statement.map((l) => esc(l)).join('<br>')}</p></div>
+<div class="h-row"><span class="h-seal" data-hero-seal aria-hidden="true"><i>静</i><i>夜</i></span><p class="h-st">${site.statement.map((l) => esc(l)).join('<br>')}</p></div>
 <p class="h-hint" aria-hidden="true">${esc(t.scene.scroll)} ↓</p>
 </section>
-${series.length ? `<div class="run" data-run>
+<div class="run" data-run>
 <section class="roll" aria-label="${esc(t.nav.works)}"><div class="roll-cam"><div class="roll-track">${cells.join('\n')}</div></div></section>
 </div>
 ${capBar}
-${skip(t.skipFilm)}` : ''}
+${skip(t.skipFilm)}
 ${films.some(ready) ? `<section class="h-sec h-films" aria-labelledby="h-films-t">
 <div class="h-sec-head"><h2 id="h-films-t">${esc(t.nav.films)}</h2><p>${esc(t.filmsSub)}</p></div>
 ${filmGrid('h3', films.slice(0, HOME_FILMS))}
 <p class="more-wrap"><a class="more" href="${href('films')}">${esc(t.allFilms)}</a></p>
 </section>` : ''}
 <section class="h-sec h-about">
-<p class="about-q">${esc(homeTeaser || about.intro[0] || site.description)}</p>
-<p class="h-about-links"><a class="more" href="${href('about')}">${esc(t.aboutLink)}</a>${hasContact ? `<a class="more" href="${href('contact')}">${esc(t.book)}</a>` : ''}</p>
+<p class="about-q">${esc(homeTeaser || about.intro[0] || '')}</p>
+<p class="h-about-links"><a class="more" href="${href('about')}">${esc(t.aboutLink)}</a><a class="more" href="${href('contact')}">${esc(t.book)}</a></p>
 </section>
-${series.length ? sceneJSON(data) : ''}
+${sceneJSON(data)}
 </main>
 ${playerMarkup()}
 ${footer()}`;
@@ -322,7 +301,6 @@ ${footer()}`;
 
   // ── Works ──
   function works() {
-    if (!series.length) return emptyPage('works');
     const list = series.map((s, i) => `<article class="ws ${i % 2 ? 'ws-r' : ''}">
 <a class="ws-img" href="${seriesHref(s)}" data-cursor="${esc(t.cursor.open)}" aria-label="${esc(t.openSeries)} ${esc(s.title)}">${picture(s.frames[0].src, { sizes: '(max-width: 860px) 92vw, 52vw', alt: s.frames[0].caption })}</a>
 <div class="ws-text"><h2 data-vt="${vtId(s)}"><a href="${seriesHref(s)}">${esc(s.title)}</a></h2><p class="ws-en">${esc(s.sub)}</p><p class="ws-st">${esc(s.statement)}</p><p class="ws-n">${esc(t.frames(s.frames.length))}</p></div>
@@ -409,7 +387,6 @@ ${footer()}`;
 
   // ── Gallery ──
   function galleryPage() {
-    if (!series.length) return emptyPage('gallery');
     const all = series.flatMap((s) => s.frames.map((f, i) => ({ s, f, n: i + 1, p: P(f.src) }))).filter((x) => x.p);
     const tiles = all.map(({ s, f, n, p }) => {
       const ew = p.widths[p.widths.length - 1];
@@ -430,7 +407,6 @@ ${footer()}`;
 
   // ── Films ──
   function filmsPage() {
-    if (!films.length) return emptyPage('films');
     return `${head({ key: 'films', title: t.nav.films, desc: t.filmsLede, theme: 'room' })}
 <main id="main" class="films-page">
 <header class="page-head"><h1 data-split><span class="line"><span>${esc(t.nav.films)}</span></span></h1><p class="lede">${esc(t.filmsLede)}</p></header>
@@ -442,41 +418,39 @@ ${footer()}`;
 
   // ── About ──
   function aboutPage() {
-    if (!about.intro.length && !about.services.length && !hasContact) return emptyPage('about');
     const strip = series.map((s) => s.frames[0]).slice(0, 4);
     return `${head({ key: 'about', title: t.nav.about, desc: about.intro[0] || site.description })}
 <main id="main" class="about">
 <header class="page-head"><h1 data-split><span class="line"><span>${esc(t.nav.about)}</span></span></h1></header>
 <div class="ab-text">${about.intro.map((x, k) => `<p${k === 0 ? ' class="ab-lead"' : ''}>${esc(x)}</p>`).join('')}</div>
-${strip.length ? `<div class="ab-strip" aria-hidden="true"><div class="strip">${strip.map((f, k) => `<figure class="sf">${picture(f.src, { sizes: '30vw' })}<figcaption>${edge(k + 1)}</figcaption></figure>`).join('')}</div></div>` : ''}
+<div class="ab-strip" aria-hidden="true"><div class="strip">${strip.map((f, k) => `<figure class="sf">${picture(f.src, { sizes: '30vw' })}<figcaption>${edge(k + 1)}</figcaption></figure>`).join('')}</div></div>
 ${about.services.length ? `<section class="ab-services" aria-labelledby="h-svc"><h2 id="h-svc">${esc(t.together)}</h2>
 <dl>${about.services.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></section>` : ''}
-${hasContact ? `<section class="ab-contact" aria-labelledby="h-ct"><h2 id="h-ct">${esc(t.nav.contact)}</h2>
+<section class="ab-contact" aria-labelledby="h-ct"><h2 id="h-ct">${esc(t.nav.contact)}</h2>
 <p class="ab-lede">${esc(contact.lede)}</p>
 <div class="ab-ways">${contactLines(true)}</div>
-<p class="ab-hint"><a class="more" href="${href('contact')}">${esc(hasForm ? t.toForm : t.nav.contact)}</a></p>
-</section>` : ''}
+<p class="ab-hint"><a class="more" href="${href('contact')}">${esc(t.toForm)}</a></p>
+</section>
 </main>
 ${footer()}`;
   }
 
   // ── Contact ──
   function contactPage() {
-    if (!hasContact && !contact.process.length && !contact.faq.length) return emptyPage('contact');
     const kinds = [...about.services.map(([k]) => k), t.f.other];
     const qr = contact.qr && P(contact.qr);
     return `${head({ key: 'contact', title: t.nav.contact, desc: contact.lede || site.description })}
 <main id="main" class="contact">
 <header class="page-head"><h1 data-split><span class="line"><span>${esc(t.nav.contact)}</span></span></h1><p class="lede">${esc(contact.lede)}</p></header>
 <div class="ct-grid">
-${hasForm ? `<form class="ct-form" data-form novalidate>
+<form class="ct-form" data-form novalidate>
 <div class="fld"><input id="f-name" aria-describedby="f-name-msg" name="name" type="text" autocomplete="name" placeholder=" " required><label for="f-name">${esc(t.f.name)}</label><p class="fld-msg" id="f-name-msg" data-msg aria-live="polite"></p></div>
 <div class="fld"><input id="f-reach" aria-describedby="f-reach-msg" name="reach" type="text" autocomplete="email" placeholder=" " required><label for="f-reach">${esc(t.f.reach)}</label><p class="fld-msg" id="f-reach-msg" data-msg aria-live="polite"></p></div>
 <fieldset class="chips"><legend>${esc(t.f.kind)}</legend>${kinds.map((k, i) => `<label><input type="radio" name="kind" value="${esc(k)}"${i === 0 ? ' checked' : ''}><span>${esc(k)}</span></label>`).join('')}</fieldset>
 <div class="fld"><input id="f-date" name="date" type="date" placeholder=" "><label for="f-date">${esc(t.f.date)}</label></div>
 <div class="fld"><textarea id="f-msg" aria-describedby="f-msg-msg" name="message" rows="5" placeholder=" " required></textarea><label for="f-msg">${esc(t.f.msg)}</label><p class="fld-msg" id="f-msg-msg" data-msg aria-live="polite"></p></div>
 <div class="ct-send"><button type="submit" class="send" data-send><span class="send-t">${esc(t.f.send)}</span><span class="send-spin" aria-hidden="true"></span></button><p class="send-note" data-note role="status" aria-live="polite"></p></div>
-</form>` : `<p class="lede" data-contact-unconfigured>${esc(contact.lede || t.nav.contact)}</p>`}
+</form>
 <aside class="ct-side">
 <div class="ct-ways">${contactLines(true)}</div>
 ${qr ? `<div class="ct-qr">${picture(contact.qr, { sizes: '180px', alt: t.f.qr })}<p>${esc(t.f.qr)}</p></div>` : ''}
@@ -532,7 +506,7 @@ ${sitemap.map(({ key, lang }) => `<url><loc>${url(key, lang)}</loc>${LANGS.map((
 </urlset>
 `;
   await fs.writeFile(path.join(out, 'public/sitemap.xml'), xml);
-  await fs.writeFile(path.join(out, 'public/robots.txt'), `User-agent: *\nAllow: /\nDisallow: ${new URL('admin/', site.url).pathname}\n\nSitemap: ${site.url}sitemap.xml\n`);
+  await fs.writeFile(path.join(out, 'public/robots.txt'), `User-agent: *\nAllow: /\nDisallow: /admin/\n\nSitemap: ${site.url}sitemap.xml\n`);
 }
 
 // The site used to have Japanese pages (*.ja.html). Each old address now forwards to its English page, so links that

@@ -1,4 +1,4 @@
-// The title card's sky, drawn on one canvas behind the page text: rice paper, the sky seen through the studio name
+// The title card's sky, drawn on one canvas behind the page text: rice paper, the sky seen through the QUIETIME
 // letters as ink spreads into them, the sun or moon, stars and meteors, clouds, fog, rain or snow.
 // Every model and its parameters are in docs/physics.md (section 9) and are checked by scripts/physics-check.mjs.
 import {
@@ -49,7 +49,7 @@ function moonDisc(R, inc, chi, frac) {
 export function makeSky(canvas, glyph, { seed = (Math.random() * 2 ** 32) >>> 0, animated = true } = {}) {
   const g = canvas.getContext('2d'), W = canvas.width, H = canvas.height, R0 = rng(seed);
   const [base, bg] = mk(W, H), [cel, cg] = mk(W, H);
-  const { fontPx, text } = glyph, font = (px) => `400 ${px}px Anton, Impact, "Arial Narrow", sans-serif`;
+  const { fontPx } = glyph, text = 'QUIETIME', font = (px) => `400 ${px}px Anton, Impact, "Arial Narrow", sans-serif`;
   // the letters as a soft field at reduced resolution: alpha ≈ 0.5 on the letter edge
   const S = Math.min(1, 640 / W), mw = Math.round(W * S), mh = Math.round(H * S);
   const [, fgc] = mk(mw, mh);

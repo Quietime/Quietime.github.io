@@ -1,0 +1,66 @@
+{
+  "title_zh": "城与天色",
+  "title_en": "The City and Its Weather",
+  "order": 40,
+  "draft": false,
+  "statement_zh": "雷雨，晚霞，草地上的一棵大树，夜里亮灯的海湾。这一卷没有人。",
+  "statement_en": "A thunderstorm, an evening sky, a big tree on a lawn, a bay lit up at night. There are no people in this roll.",
+  "meta": [
+    {
+      "k_zh": "类型",
+      "k_en": "Kind",
+      "v_zh": "城市与风景",
+      "v_en": "City and landscape"
+    }
+  ],
+  "frames": [
+    {
+      "image": "01.jpg",
+      "caption_zh": "",
+      "caption_en": "",
+      "layout": "wide"
+    },
+    {
+      "image": "02.jpg",
+      "caption_zh": "",
+      "caption_en": "",
+      "layout": "right"
+    },
+    {
+      "image": "03.jpg",
+      "caption_zh": "",
+      "caption_en": "",
+      "layout": "left"
+    },
+    {
+      "image": "04.jpg",
+      "caption_zh": "",
+      "caption_en": "",
+      "layout": "wide"
+    },
+    {
+      "image": "05.jpg",
+      "caption_zh": "",
+      "caption_en": "",
+      "layout": "right"
+    },
+    {
+      "image": "06.jpg",
+      "caption_zh": "",
+      "caption_en": "",
+      "layout": "left"
+    },
+    {
+      "image": "07.jpg",
+      "caption_zh": "",
+      "caption_en": "",
+      "layout": "wide"
+    },
+    {
+      "image": "08.jpg",
+      "caption_zh": "",
+      "caption_en": "",
+      "layout": "right"
+    }
+  ]
+}

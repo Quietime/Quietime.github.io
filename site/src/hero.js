@@ -1,4 +1,4 @@
-// The title card on the home page. The studio name is painted on a canvas behind the page text (sky/scene.js): the sky over
+// The title card on the home page. QUIETIME is painted on a canvas behind the page text (sky/scene.js): the sky over
 // the studio at this moment, from the sun's and moon's real positions and the weather outside its window, seen
 // through the letters as ink spreads into them. The h1 stays real text for screen readers and search, transparent
 // once the canvas has drawn.
@@ -9,12 +9,11 @@ import { astro, phaseKey } from './sky/astro.js';
 import { makeSky } from './sky/scene.js';
 import { studioWeather } from './sky/weather.js';
 
-const FONT = (px) => `400 ${px}px Anton, Impact, "Arial Narrow", sans-serif`;
+const TEXT = 'QUIETIME', FONT = (px) => `400 ${px}px Anton, Impact, "Arial Narrow", sans-serif`;
 
 export default async function hero(root, { reduce, sky = {}, words = {} }) {
   const title = root.querySelector('[data-hero-title]');
   if (!title) return;
-  const TEXT = title.textContent.trim() || 'STUDIO';
   const edgeEl = root.querySelector('[data-hero-edge]');
 
   // the title fills the width: measured at 100 px, then scaled
@@ -29,10 +28,9 @@ export default async function hero(root, { reduce, sky = {}, words = {} }) {
   fit();
 
   // the weather outside the studio, if it answers within 1.5 s; otherwise the time of day alone
-  const located = Number.isFinite(sky.lat) && Number.isFinite(sky.lon);
-  const weather = reduce || !located ? null : await studioWeather({ lat: sky.lat, lon: sky.lon }, 1500);
+  const weather = reduce ? null : await studioWeather({ lat: sky.lat, lon: sky.lon }, 1500);
   const kind = weather?.kind || 'clear';
-  const lat = located ? sky.lat : 0, lon = located ? sky.lon : -new Date().getTimezoneOffset() / 4;
+  const lat = Number.isFinite(sky.lat) ? sky.lat : 31.299, lon = Number.isFinite(sky.lon) ? sky.lon : 120.5853;
   const offsetSec = weather?.utcOffset ?? sky.utcOffset ?? Math.round(lon / 15) * 3600;
 
   const canvas = document.createElement('canvas');
@@ -51,7 +49,7 @@ export default async function hero(root, { reduce, sky = {}, words = {} }) {
     const m = g.measureText(TEXT), x = (tr.left - r.left) * dpr;
     const base = (tr.top - r.top + tr.height / 2) * dpr + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
     const edges = Array.from({ length: TEXT.length + 1 }, (_, i) => x + g.measureText(TEXT.slice(0, i)).width);
-    glyph = { x, base, fontPx, edges, text: TEXT };
+    glyph = { x, base, fontPx, edges };
     scene = makeSky(canvas, glyph, { animated: !reduce });
     lastW = r.width;
   };

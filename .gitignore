@@ -9,14 +9,3 @@ site/public/admin/chunks/
 site/public/sitemap.xml
 site/public/robots.txt
 site/public/media/
-
-# Private material and machine-specific authoring tools
-/private/
-.env
-.env.*
-.claude/
-.mcp.json
-CLAUDE.md
-docs/plan.md
-docs/toolbox.md
-scripts/install-skills.sh
