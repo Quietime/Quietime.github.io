@@ -80,7 +80,9 @@ export const starMagnitude = (u, mMax = 6.5) => Math.log10(u * (10 ** (0.6 * mMa
 
 /* ── palettes by sun altitude (art direction; the sun's own colour comes from sunlight()) ── */
 const K = (o) => ({ top: hex(o.top), mid: hex(o.mid), hor: hex(o.hor), paper: hex(o.paper), rim: hex(o.rim), text: hex(o.text) });
-const night = K({ top: '#121824', mid: '#1C2433', hor: '#2C3444', paper: '#16171A', rim: '#08090B', text: '#DAD5CA' });
+// Expose the ink like a night print: retain a deep indigo zenith, lift the moonlit midtones and
+// let the film warm near the horizon. The drawn letter itself carries the contrast as it moves.
+const night = K({ top: '#34496E', mid: '#849CC0', hor: '#D1BDA8', paper: '#16171A', rim: '#AFBACD', text: '#E7E2D7' });
 const day = K({ top: '#79A3D0', mid: '#AFC7E0', hor: '#E2E7E8', paper: '#ECE9E2', rim: '#2C3741', text: '#1F1E1C' });
 const MORNING = [[-18, night], [-8, K({ top: '#253656', mid: '#4C5F86', hor: '#9298B2', paper: '#D9DAE0', rim: '#252B3B', text: '#232733' })],
   [-2, K({ top: '#3A4770', mid: '#A9677E', hor: '#E8A06E', paper: '#E6DFD8', rim: '#38292A', text: '#2A2220' })],

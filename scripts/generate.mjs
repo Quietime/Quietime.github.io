@@ -64,6 +64,11 @@ for (const L of LANGS) {
     const full = title ? `${title} | ${site.title}` : `${site.title} | ${t.tagline}`;
     const alt = (l) => `${key}${l.suffix}.html`;
     const pageType = key.startsWith('series-') ? 'series' : key === 'index' ? 'home' : key === '404' ? 'nf' : key;
+    // Only the photographic pages share a visual transition. A jump to contact or about should
+    // never wait for the browser to take a full-page snapshot of the previous document.
+    const transition = ['home', 'works', 'series', 'gallery'].includes(pageType)
+      ? '<style media="(prefers-reduced-motion: no-preference)">@view-transition { navigation: auto; }</style>'
+      : '';
     const indexable = key !== '404';
     if (indexable) sitemap.push({ key, lang: L });
     const og = image ? { url: `${site.url}${image}`, w: 1200, h: 630 } : { url: `${site.url}og.jpg`, w: 1200, h: 630 };
@@ -84,6 +89,7 @@ ${LANGS.map((l) => `<link rel="alternate" hreflang="${l.html}" href="${pageUrl(k
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
+${transition}
 ${preload ? `<link rel="preload" as="image" href="${esc(preload)}" type="image/webp" fetchpriority="high">\n` : ''}${seo}
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -219,6 +225,7 @@ ${rest.length ? `<ol class="film-cards">${rest.map((f) => `<li class="film-card"
     const all = framesOf(s), fr = all.slice(0, limit);
     return {
       href: seriesHref(s),
+      total: all.length,
       slate: [`ROLL ${i + 1}`, s.title, s.sub, t.scene.prints(all.length)],
       cap: [`ROLL ${i + 1}`, s.title, s.sub],
       frames: fr.map(({ p }) => ({ w: p.w, h: p.h })),
@@ -233,7 +240,7 @@ ${rest.length ? `<ol class="film-cards">${rest.map((f) => `<li class="film-card"
       // each roll stops for about one screen of film: its first 8 frames; the whole roll is one click away
       const all = framesOf(s), fr = all.slice(0, 8);
       // a frame of the film atlas is about 485 px wide, so the 480 px size is enough
-      const o = { n: fr.length, from, cap: [`ROLL ${i + 1}`, s.title, `${s.sub} · ${t.frames(all.length)}`], images: fr.map(({ p }) => texUrl(p, 480)), sizes: fr.map(({ p }) => [p.w, p.h]) };
+      const o = { n: fr.length, total: all.length, href: seriesHref(s), from, cap: [`ROLL ${i + 1}`, s.title, `${s.sub} · ${t.frames(all.length)}`], images: fr.map(({ p }) => texUrl(p, 480)), sizes: fr.map(({ p }) => [p.w, p.h]) };
       from += fr.length;
       return o;
     });
@@ -263,6 +270,21 @@ ${rest.length ? `<ol class="film-cards">${rest.map((f) => `<li class="film-card"
         cells.push(`<a class="cell cell-photo" href="${seriesHref(s)}#f${k + 1}" data-cursor="${esc(t.cursor.open)}" aria-label="${esc(s.title)} ${esc(t.frameN(k + 1))}"><span class="frame">${picture(f.src, { sizes: '(max-width: 860px) 90vw, 60vw', alt: f.caption })}</span><span class="cell-cap">${esc(f.caption)}</span>${cellEdge()}</a>`);
       });
     });
+    // A proof from each of the first four rolls, at its original aspect ratio. Pairs share a line on
+    // phones. The contact sheet links work even before the sky or the 3D film has loaded.
+    const covers = series.slice(0, 4).flatMap((s, i) => {
+      const cover = framesOf(s)[0];
+      if (!cover) return [];
+      const { f, p } = cover;
+      return [{
+        ar: p.w / p.h,
+        link: `<a class="proof" href="${seriesHref(s)}" data-cursor="${esc(t.cursor.open)}" aria-label="${esc(t.openSeries)} ${esc(s.title)}" style="--ratio:${p.w / p.h}">${picture(f.src, { sizes: '(max-width: 680px) 56vw, 24vw', alt: f.caption, eager: i === 0 })}<span class="proof-label" aria-hidden="true"><i>${String(i + 1).padStart(2, '0')}</i><span>${esc(s.title)}</span></span></a>`,
+      }];
+    });
+    const pairs = [covers.slice(0, 2), covers.slice(2)].filter((pair) => pair.length);
+    const sum = (items) => items.reduce((n, item) => n + item.ar, 0);
+    const proofs = covers.length ? `<nav class="h-proofs" aria-label="${esc(t.nav.works)}" style="--row:${sum(covers)};--pair:${Math.max(...pairs.map(sum))};--gaps:${covers.length - 1}">
+<div class="proofs">${pairs.map((pair) => `<div class="proof-pair">${pair.map((item) => item.link).join('')}</div>`).join('')}</div></nav>` : '';
     const title = (site.name || 'Quietime').toUpperCase();
     const ld = {
       '@context': 'https://schema.org', '@type': 'ProfessionalService', additionalType: 'https://schema.org/Photograph',
@@ -274,6 +296,7 @@ ${rest.length ? `<ol class="film-cards">${rest.map((f) => `<li class="film-card"
     return `${head({ key: 'index', title: '', ld })}
 <main id="main" class="home">
 <section class="hero" data-hero aria-label="${esc(site.title)}">
+${proofs}
 <p class="h-edge" data-hero-edge>${esc(sky.city || '')}</p>
 <h1 class="h-title" data-hero-title aria-label="${esc(site.name)} ${esc(site.nameZh)}">${esc(title)}</h1>
 <div class="h-row"><span class="h-seal" data-hero-seal aria-hidden="true"><i>静</i><i>夜</i></span><p class="h-st">${site.statement.map((l) => esc(l)).join('<br>')}</p></div>
@@ -336,7 +359,7 @@ ${footer()}`;
       const tall = p && p.h > p.w;
       const ew = p ? p.widths[p.widths.length - 1] : 0;
       const attrs = p ? ` href="${largest(p)}" data-pswp-width="${ew}" data-pswp-height="${Math.round((p.h * ew) / p.w)}" data-cap="${esc(f.caption)}" data-exif="${esc(exifText(p.exif))}" data-n="${n}"` : '';
-      return `<figure class="fr ${cls}${tall ? ' is-tall' : ''}" id="f${n}" data-frame="${n}"${tall ? ` style="--maxw:calc(78vh * ${p.w} / ${p.h})"` : ''}><a class="fr-open"${attrs} data-cursor="${esc(t.cursor.view)}" aria-label="${esc(t.viewFrame(n))} ${esc(f.caption)}">${picture(f.src, { sizes: cls === 'fr-wide' ? '(max-width: 860px) 100vw, 80vw' : '(max-width: 860px) 100vw, 50vw', alt: f.caption, eager: n === 1 })}</a><figcaption>${edge(n)}<span class="cap">${esc(f.caption)}</span></figcaption></figure>`;
+      return `<figure class="fr ${cls}${tall ? ' is-tall' : ''}" id="f${n}" data-frame="${n}"${tall ? ` style="--maxw:calc(78vh * ${p.w} / ${p.h})"` : ''}><a class="fr-open"${attrs} data-cursor="${esc(t.cursor.view)}" aria-label="${esc(t.viewFrame(n))} ${esc(f.caption)}">${picture(f.src, { sizes: cls === 'fr-wide' ? '(max-width: 860px) 100vw, 80vw' : '(max-width: 860px) 100vw, 50vw', alt: f.caption, eager: n === 1 })}</a><figcaption>${edge(n)}<span class="fr-caption">${esc(f.caption)}</span></figcaption></figure>`;
     };
     let body = '';
     const fr = s.frames;

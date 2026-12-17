@@ -6,6 +6,8 @@ import { SplitText } from 'gsap/SplitText';
 import { ScrambleTextPlugin } from 'gsap/ScrambleTextPlugin';
 import { Flip } from 'gsap/Flip';
 import Lenis from 'lenis';
+import { isolateLayer } from './parts/layer.js';
+import { reframe } from './parts/focus.js';
 import { springEase } from './physics/spring.js';
 import { canvasText, canvasFonts } from './scene/text.js';
 
@@ -20,7 +22,8 @@ export { gsap, ScrollTrigger, SplitText, Flip };
 
 const root = document.documentElement;
 const page = root.dataset.page;
-const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
+let reduce = motionPreference.matches;
 const fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
 const $ = (s, c = document) => c.querySelector(s);
 const $$ = (s, c = document) => [...c.querySelectorAll(s)];
@@ -58,10 +61,29 @@ addEventListener('pageshow', () => document.querySelectorAll('[data-vt]').forEac
 /* ── smooth scroll (Lenis) ─────────────────────────────────── */
 let lenis = null;
 if (!reduce) {
-  lenis = new Lenis({ lerp: 0.09, smoothWheel: true });
+  lenis = new Lenis({ lerp: 0.135, smoothWheel: true });
   lenis.on('scroll', ScrollTrigger.update);
-  gsap.ticker.add((t) => lenis.raf(t * 1000));
+  const advance = (t) => lenis.raf(t * 1000);
+  gsap.ticker.add(advance);
   gsap.ticker.lagSmoothing(0);
+  // Stay in the plain layout until the next navigation. Changing the system setting must not
+  // leave a second scroll controller running or trap offscreen captions halfway through a reveal.
+  motionPreference.addEventListener('change', ({ matches }) => {
+    if (!matches) return;
+    reduce = true;
+    gsap.ticker.remove(advance);
+    lenis.destroy();
+    lenis = null;
+    for (const trigger of ScrollTrigger.getAll()) {
+      if (!trigger.animation) continue;
+      trigger.animation.progress(1);
+      trigger.kill(false);
+    }
+    const title = $('.s-title');
+    if (title) gsap.set(title, { clearProps: 'transform' });
+    for (const tween of gsap.getTweensOf($$('.ch, .h-edge, [data-hero-seal], .h-st, .s-en, .s-meta'))) tween.progress(1);
+    ScrollTrigger.refresh();
+  }, { once: true });
 }
 const scrollToEl = (el, offset = -90) => (lenis
   ? lenis.scrollTo(el, { offset, duration: 1.4 })
@@ -83,9 +105,13 @@ const scrollToEl = (el, offset = -90) => (lenis
 })();
 
 /* ── page transitions ──────────────────────────────────────
-   Links are never held back. Browsers that support cross-document View Transitions fade from page to page with a
-   warm flash (styles.css, @view-transition); the others simply navigate. */
-const go = (href) => { location.href = href; };
+   Links navigate immediately. Only the photo pages opt into the warm cross-document transition in generate.mjs. */
+function openFrame(data) {
+  return (si, fi) => {
+    const href = data.series[si]?.href;
+    if (href) location.href = `${href}#f${fi + 1}`;
+  };
+}
 
 /* ── header ────────────────────────────────────────────────── */
 const hdr = $('[data-hdr]');
@@ -179,38 +205,42 @@ const sceneData = () => { try { return JSON.parse($('#qt-scene')?.textContent ||
 // scene, ask for both as soon as this file runs, alongside the page's own script, instead of one after the other
 const KIND = page === 'home' ? 'spine' : 'darkroom';
 const early = $('#qt-scene') && !reduce ? {
-  kit: import('./scene/kit.js'),
   stage: import('./scene/stage.js'),
   scene: KIND === 'spine' ? import('./scene/spine.js') : import('./scene/darkroom.js'),
   type: fontsReady.then(() => { const d = sceneData(); return d && canvasFonts(canvasText(KIND, d), 8000); }),
 } : null;
 if (early) Object.values(early).forEach((p) => p?.catch?.(() => {}));
-async function mountScene(kind, data, onPick) {
+async function mountScene(kind, data, onPick, onFallback) {
   const run = $('[data-run]');
   if (!data || !run || reduce) { root.classList.add('no-gl'); return; }
   const stage = early?.stage || import('./scene/stage.js');
-  const kit = await (early?.kit || import('./scene/kit.js'));
-  if (!kit.webglOK()) { root.classList.add('no-gl'); return; }
   // anything that goes wrong with the scene (a driver error, a lost context that does not come back) falls back to
   // the plain HTML under the run, never to an empty page
-  const fallBack = (e) => {
+  const skip = $('[data-run-skip]'), after = $('#after-run');
+  const skipRun = () => { scrollToEl(after, 0); after.focus({ preventScroll: true }); };
+  const fallBack = (e, pick) => {
     if (e) console.error(e);
     root.classList.remove('gl'); root.classList.add('no-gl');
-    run.style.height = ''; delete run.dataset.hot;
+    run.style.height = '';
+    skip?.removeEventListener('click', skipRun);
     document.querySelector('canvas.stage')?.remove();
     ScrollTrigger.refresh();
+    if (pick) onFallback?.(pick);
   };
   try {
     const [{ mountStage }] = await Promise.all([stage, fontsReady]);
-    await mountStage({ kind, data, run, cap: $('[data-cap]'), onPick, onFail: fallBack, scrollTo: (y) => (lenis ? lenis.scrollTo(y, { duration: 1.4 }) : scrollTo({ top: y })) });
-    run.dataset.hot = U.view || '';
-    const skip = $('[data-run-skip]'), after = $('#after-run');
-    if (skip && after) {
-      // shown while the scene crosses the middle of the screen
-      new IntersectionObserver(([en]) => skip.classList.toggle('is-on', en.isIntersecting), { rootMargin: '-50% 0px -50% 0px' }).observe(run);
-      skip.addEventListener('click', () => { scrollToEl(after, 0); after.focus({ preventScroll: true }); });
-    }
+    if (skip && after) skip.addEventListener('click', skipRun);
+    const api = await mountStage({
+      kind, data, run, cap: $('[data-cap]'), onPick, onFail: fallBack, label: U.view,
+      scrollTo(y, immediate = false) {
+        if (!lenis) { window.scrollTo({ top: y }); return; }
+        // Rotation may have changed the row count since Lenis last measured its scroll limits.
+        if (immediate) lenis.resize();
+        lenis.scrollTo(y, immediate ? { immediate: true, force: true } : { duration: 1.05 });
+      },
+    });
     ScrollTrigger.refresh();
+    return api;
   } catch (e) { fallBack(e); }
 }
 
@@ -220,25 +250,38 @@ function menu() {
   const panel = $('[data-menu]');
   if (!btn || !panel) return;
   const links = $$('a', panel);
+  let restore;
   const set = (open) => {
+    if (open === root.classList.contains('menu-open')) return;
+    gsap.killTweensOf([panel, ...links]);
     btn.setAttribute('aria-expanded', String(open));
     root.classList.toggle('menu-open', open);
     if (open) {
-      panel.hidden = false;
+      panel.hidden = panel.inert = false;
+      panel.scrollTop = 0;
+      restore = isolateLayer(panel, btn);
       lenis?.stop();
       if (!reduce) {
         gsap.fromTo(panel, { clipPath: 'inset(0% 0% 100% 0%)' }, { clipPath: 'inset(0% 0% 0% 0%)', duration: 0.7, ease: 'springCrit' });
         gsap.fromTo(links, { yPercent: 60, opacity: 0 }, { yPercent: 0, opacity: 1, duration: 0.8, ease: 'springFirm', stagger: 0.05, delay: 0.25 });
+      } else {
+        gsap.set([panel, ...links], { clearProps: 'clipPath,transform,opacity' });
       }
       links[0]?.focus({ preventScroll: true });
     } else {
+      restore?.();
+      panel.inert = true;
+      if (btn.getClientRects().length) btn.focus({ preventScroll: true });
       lenis?.start();
-      const end = () => { panel.hidden = true; };
+      const end = () => { panel.hidden = true; reframe(); };
       if (reduce) end(); else gsap.to(panel, { clipPath: 'inset(0% 0% 100% 0%)', duration: 0.5, ease: 'springCrit', onComplete: end });
     }
+    reframe();
   };
   btn.addEventListener('click', () => set(btn.getAttribute('aria-expanded') !== 'true'));
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && root.classList.contains('menu-open')) { set(false); btn.focus(); } });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') set(false); });
+  addEventListener('resize', () => { if (!btn.getClientRects().length) set(false); });
+  addEventListener('pageshow', (e) => { if (e.persisted) set(false); });
 }
 
-export { root, page, reduce, fine, $, $$, store, DIGITS, CFG, U, F, fontsReady, lenis, scrollToEl, go, devIO, splitReveal, live, copyText, scrubRise, sceneData, mountScene, menu };
+export { root, page, reduce, fine, $, $$, store, DIGITS, CFG, U, F, fontsReady, lenis, scrollToEl, openFrame, devIO, splitReveal, live, copyText, scrubRise, sceneData, mountScene, menu };

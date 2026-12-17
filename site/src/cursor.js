@@ -1,91 +1,145 @@
-// Custom cursor, driven by springs (physics/spring.js).
-//   The dot is stiff and critically damped (f = 16 Hz, ζ = 1), so it follows exactly.
-//   The ring has mass: it trails on a softer spring (f = 3.4 Hz, ζ = 0.6) and, like a soft body that keeps its
-//   area, stretches along its velocity by 1 + s and narrows across it by 1 / (1 + s), s on its own spring.
-//   Over a link the autofocus brackets spring out to the element's edges (f = 5 Hz, ζ = 0.75) and turn amber once
-//   they have settled, as a camera confirms focus. A click is a shutter press: a kick to the ring's scale.
-// Elements can ask for a label with data-cursor="查看"; data-cursor="hide" hides it (the loupe takes over).
-// A canvas with the class is-hot (a print under the pointer in the darkroom) shows its data-hot label.
+// The pointer tip is literal. Only the trailing ring and the autofocus mechanism have mass.
 import { Spring, frameTime } from './physics/spring.js';
+import { Autofocus, rectangle, labelPoint } from './physics/autofocus.js';
+import { getSubject, twoDigits } from './parts/focus.js';
+import { bounds } from './scene/framing.js';
 
-const S = (freq, zeta, value = 0) => new Spring({ freq, zeta, value });
+const elastic = (freq, zeta, value = 0) => new Spring({ freq, zeta, value });
+const move = (x, y) => `translate3d(${x.toFixed(2)}px,${y.toFixed(2)}px,0)`;
+const native = 'input, textarea, select, [contenteditable], iframe, .pswp__img, [role="slider"]';
+
+function subjectAt(x, y) {
+  const el = document.elementFromPoint(x, y);
+  if (!el || el.closest(native)) return { native: true };
+  const tag = el.closest('[data-cursor]');
+  if (tag?.dataset.cursor === 'hide') return { native: true };
+  const run = el.closest('[data-run]');
+  const print = run && getSubject(run, x, y);
+  if (print) return { ...print, photo: true, projected: true };
+  const link = tag || el.closest('a[href], button, summary, label, [role="button"]');
+  if (!link || link.matches(':disabled, [aria-disabled="true"]')) return null;
+  const image = link.querySelector('.ph');
+  const target = image && (image.contains(el) || link.matches('.proof')) ? image : link;
+  const r = target.getBoundingClientRect();
+  if (r.width < 1 || r.height < 1) return null;
+  // Large, partially offscreen images still expose four visible corners.
+  const left = Math.max(5, r.left), top = Math.max(5, r.top);
+  const right = Math.min(innerWidth - 5, r.right), bottom = Math.min(innerHeight - 5, r.bottom);
+  if (right - left < 12 || bottom - top < 12) return null;
+  return {
+    key: link, points: rectangle(left, top, right - left, bottom - top),
+    photo: !!image, n: link.dataset.n, label: tag?.dataset.cursor,
+  };
+}
 
 export default function cursor() {
   const root = document.documentElement;
+  const allowed = matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (forced-colors: none)');
   const wrap = document.createElement('div');
   wrap.className = 'cursor';
   wrap.setAttribute('aria-hidden', 'true');
-  wrap.innerHTML = '<div class="cur-af"><i></i><i></i><i></i><i></i></div><div class="cur-ring"></div><div class="cur-dot"></div><div class="cur-label"></div>';
+  wrap.innerHTML = '<div class="cur-af"><i></i><i></i><i></i><i></i></div><div class="cur-ring"></div><div class="cur-dot"></div><div class="cur-label"><i></i><span></span></div>';
   document.body.append(wrap);
-  root.classList.add('has-cursor');
-  const dot = wrap.querySelector('.cur-dot'), ring = wrap.querySelector('.cur-ring'), af = wrap.querySelector('.cur-af'), label = wrap.querySelector('.cur-label');
+  const dot = wrap.querySelector('.cur-dot'), ring = wrap.querySelector('.cur-ring');
+  const corners = [...wrap.querySelectorAll('.cur-af i')], label = wrap.querySelector('.cur-label');
+  const [index, action] = label.children;
+  const rx = elastic(4.6, 0.72), ry = elastic(4.6, 0.72);
+  const stretch = elastic(5.5, 0.73), scale = elastic(7, 0.54, 1);
+  const focus = new Autofocus();
+  const springs = [rx, ry, stretch, scale];
+  let x = 0, y = 0, active = false, raf = 0, last = 0, dirty = false, subject = null;
+  let labelWidth = 0, labelHeight = 0;
 
-  const dx = S(16, 1), dy = S(16, 1), rx = S(3.4, 0.6), ry = S(3.4, 0.6);
-  const st = S(4, 0.5), sc = S(6, 0.35, 1);
-  const fx = S(5, 0.75), fy = S(5, 0.75), fw = S(5, 0.75, 22), fh = S(5, 0.75, 22);
-  let mx = -100, my = -100, target = null, started = false, mode = '';
-
-  const setMode = (next, text = '') => {
-    if (next === mode && label.textContent === text) return;
-    mode = next; wrap.dataset.mode = next; label.textContent = text;
-  };
-
-  // the loop sleeps once every spring has settled; moving, clicking or scrolling (which moves the target) wakes it
-  let raf = 0, last = 0;
-  const springs = [dx, dy, rx, ry, st, sc, fx, fy, fw, fh];
-  const wake = () => { if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); } };
-
-  addEventListener('pointermove', (e) => {
-    if (e.pointerType !== 'mouse') return;
-    mx = e.clientX; my = e.clientY;
-    wake();
-    if (!started) { for (const s of [dx, rx, fx]) s.x = mx; for (const s of [dy, ry, fy]) s.x = my; started = true; }
-    wrap.classList.add('on');
-    const t = e.target instanceof Element ? e.target : null;
-    target = null;
-    const tagged = t?.closest('[data-cursor]');
-    if (tagged) {
-      const v = tagged.dataset.cursor;
-      if (v === 'hide') { setMode('hide'); return; }
-      target = tagged; setMode('label', v); return;
+  function wake() {
+    if (!active) return;
+    dirty = true;
+    if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); }
+  }
+  function hide() {
+    cancelAnimationFrame(raf);
+    raf = 0;
+    active = false;
+    subject = null;
+    wrap.className = 'cursor';
+    root.classList.remove('has-cursor');
+    focus.reset();
+  }
+  function point(e) {
+    if (e.pointerType !== 'mouse' || !allowed.matches) { hide(); return; }
+    x = e.clientX; y = e.clientY;
+    if (!active) {
+      rx.snap(x); ry.snap(y); scale.snap(1); stretch.snap(0);
+      active = true;
     }
-    const hot = t?.closest('.is-hot[data-hot]');
-    if (hot) { setMode('label', hot.dataset.hot); return; }
-    if (t?.closest('input, textarea, select, [contenteditable]')) { setMode('text'); return; }
-    const link = t?.closest('a, button, summary, label, [role="button"]');
-    if (link) { target = link; setMode('link'); return; }
-    setMode('');
-  }, { passive: true });
-
-  addEventListener('pointerdown', () => { sc.v -= 9; wake(); });
-  addEventListener('scroll', wake, { passive: true });
-  document.addEventListener('pointerleave', () => wrap.classList.remove('on'));
-  // leaving into an iframe (the Bilibili player) or out of the window
-  document.addEventListener('mouseout', (e) => { if (!e.relatedTarget) wrap.classList.remove('on'); });
-  addEventListener('blur', () => wrap.classList.remove('on'));
+    wake();
+  }
 
   function tick(now) {
-    const dt = frameTime(now, last); last = now;
-    if (started) {
-      for (const [s, v] of [[dx, mx], [dy, my], [rx, mx], [ry, my]]) s.target = v;
-      const x0 = dx.step(dt), y0 = dy.step(dt);
-      dot.style.transform = `translate(${x0.toFixed(1)}px, ${y0.toFixed(1)}px)`;
-      label.style.transform = `translate(${x0.toFixed(1)}px, ${y0.toFixed(1)}px)`;
-      const x = rx.step(dt), y = ry.step(dt);
-      st.target = Math.min(0.4, Math.hypot(rx.v, ry.v) / 3200); sc.target = 1;
-      const s = st.step(dt), k = sc.step(dt), ang = Math.atan2(ry.v, rx.v);
-      ring.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) rotate(${ang.toFixed(3)}rad) scale(${((1 + s) * k).toFixed(3)}, ${(k / (1 + s)).toFixed(3)})`;
-      let tx = mx - 11, ty = my - 11, tw = 22, th = 22;
-      const box = target && target.getBoundingClientRect();
-      if (box && box.width < innerWidth * 0.6 && box.height < innerHeight * 0.6) { tx = box.left - 7; ty = box.top - 6; tw = box.width + 14; th = box.height + 12; }
-      fx.target = tx; fy.target = ty; fw.target = tw; fh.target = th;
-      const ax = fx.step(dt), ay = fy.step(dt), aw = fw.step(dt), ah = fh.step(dt);
-      af.style.transform = `translate(${ax.toFixed(1)}px, ${ay.toFixed(1)}px)`;
-      af.style.width = `${aw.toFixed(1)}px`; af.style.height = `${ah.toFixed(1)}px`;
-      const locked = !!box && tw !== 22;
-      wrap.classList.toggle('lock', locked);
-      wrap.classList.toggle('sharp', locked && Math.abs(ax - tx) + Math.abs(aw - tw) < 1.5);
+    const dt = frameTime(now, last);
+    last = now;
+    if (dirty || (subject && !focus.locked)) {
+      subject = subjectAt(x, y);
+      dirty = false;
     }
-    raf = !started || springs.every((x) => x.atRest(0.05)) ? 0 : requestAnimationFrame(tick);
+    if (subject?.native) {
+      root.classList.remove('has-cursor');
+      wrap.className = 'cursor';
+      focus.reset();
+      rx.snap(x); ry.snap(y);
+      raf = 0;
+      return;
+    }
+    if (!wrap.classList.contains('on')) {
+      root.classList.add('has-cursor');
+      wrap.classList.add('on');
+    }
+    wrap.classList.toggle('lock', !!subject);
+    wrap.classList.toggle('photo', !!subject?.photo);
+    wrap.classList.toggle('projected', !!subject?.projected);
+    dot.style.transform = move(x, y);
+    rx.step(dt, x); ry.step(dt, y);
+    const speed = Math.hypot(rx.v, ry.v), angle = Math.atan2(ry.v, rx.v);
+    const s = 1 + stretch.step(dt, Math.min(0.28, speed / 4800)), k = scale.step(dt, 1);
+    // Keep the trail close on fast sweeps. Stretch along the velocity and preserve area.
+    const radius = Math.hypot(rx.x - x, ry.x - y), t = radius > 32 ? 32 / radius : 1;
+    ring.style.transform = `${move(x + (rx.x - x) * t, y + (ry.x - y) * t)} rotate(${angle}rad) scale(${k * s},${k / s})`;
+
+    if (subject) {
+      const gap = subject.photo ? (subject.projected ? 3 : 4) : 6;
+      const matrices = focus.step(subject.key, subject.points, gap, dt);
+      matrices.forEach((matrix, i) => { corners[i].style.transform = `matrix(${matrix.join(',')})`; });
+      if (subject.label) {
+        const number = subject.n ? twoDigits(subject.n) : '';
+        if (number !== index.textContent || subject.label !== action.textContent) {
+          index.textContent = number;
+          action.textContent = subject.label;
+          labelWidth = label.offsetWidth; labelHeight = label.offsetHeight;
+        }
+        const pos = labelPoint(bounds(subject.points), labelWidth, labelHeight, innerWidth, innerHeight, subject.projected || !subject.photo);
+        label.style.transform = move(pos.x, pos.y);
+      }
+    } else focus.reset();
+    wrap.classList.toggle('sharp', !!focus.locked);
+    wrap.classList.toggle('labelled', !!subject?.label);
+    const idle = (!subject || (focus.locked && focus.aperture.atRest(0.02, 0.08))) && springs.every((s) => s.atRest(0.03, 0.2));
+    raf = idle ? 0 : requestAnimationFrame(tick);
   }
+
+  addEventListener('pointermove', point, { passive: true });
+  addEventListener('pointerdown', (e) => {
+    point(e);
+    if (active && e.button === 0) scale.v = -12;
+  }, { passive: true });
+  addEventListener('scroll', wake, { passive: true, capture: true });
+  addEventListener('resize', wake);
+  document.addEventListener('qt:reframe', wake);
+  document.addEventListener('transitionend', (e) => { if (!wrap.contains(e.target)) wake(); });
+  document.addEventListener('pointerleave', hide);
+  document.addEventListener('pointercancel', hide);
+  document.addEventListener('mouseout', (e) => { if (!e.relatedTarget || e.relatedTarget instanceof HTMLIFrameElement) hide(); });
+  document.addEventListener('keydown', (e) => { if (!e.isComposing) hide(); });
+  document.addEventListener('visibilitychange', hide);
+  allowed.addEventListener('change', hide);
+  addEventListener('blur', hide);
+  addEventListener('pagehide', hide);
 }

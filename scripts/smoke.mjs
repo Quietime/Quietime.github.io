@@ -9,6 +9,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, devices } from 'playwright';
 import { ROOT } from './content.mjs';
+import { motionSmoke } from './motion-smoke.mjs';
 
 const DIST = path.join(ROOT, 'dist');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.png': 'image/png',
@@ -47,6 +48,11 @@ for (const [size, opts] of [['desktop', { viewport: { width: 1440, height: 900 }
       await page.goto(base + f, { waitUntil: 'load', timeout: 30000 });
       await page.waitForTimeout(1500);
       if (!(await page.locator('h1').first().count())) bad(where, 'no h1');
+      if (size === 'phone' && f.startsWith('index.')) {
+        const filtered = await page.locator('.h-proofs img').evaluateAll((images) =>
+          images.some((img) => getComputedStyle(img).transitionProperty.includes('filter')));
+        if (filtered) bad(where, 'phone proofs should fade in without animated filters');
+      }
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       await page.waitForTimeout(800);
       if (!(await page.locator('footer').first().isVisible())) bad(where, 'footer not visible at the bottom of the page');
@@ -71,9 +77,12 @@ for (const [size, opts] of [['desktop', { viewport: { width: 1440, height: 900 }
   if (playing === 'true') bad('music', 'started on the first click without being switched on');
   const t0 = Date.now();
   // the time until the browser starts the navigation (commit), not until the next page has loaded
-  await Promise.all([page.waitForURL(/contact\.html$/, { timeout: 5000, waitUntil: 'commit' }).catch(() => {}), page.locator('.nav a[href="contact.html"]').click()]);
-  if (!page.url().endsWith('contact.html')) bad('navigation', 'clicking a header link did not navigate');
-  else if (Date.now() - t0 > 1000) bad('navigation', `a header link took ${Date.now() - t0} ms to navigate`);
+  const [elapsed] = await Promise.all([
+    page.waitForURL(/contact\.html$/, { timeout: 5000, waitUntil: 'commit' }).then(() => Date.now() - t0, () => null),
+    page.locator('.nav a[href="contact.html"]').click(),
+  ]);
+  if (elapsed === null || !page.url().endsWith('contact.html')) bad('navigation', 'clicking a header link did not navigate');
+  else if (elapsed > 1000) bad('navigation', `a header link took ${elapsed} ms to navigate`);
   await ctx.close();
 }
 // old Japanese addresses forward to the English page, keeping the hash
@@ -91,6 +100,7 @@ for (const [locale, want] of [['zh-CN', 'index.html'], ['en-US', 'index.en.html'
   await ctx.close();
 }
 
+await motionSmoke(browser, base, bad);
 await browser.close(); server.close();
 if (problems.length) { console.error(problems.join('\n')); console.error(`\nsmoke: ${problems.length} problem(s)`); process.exit(1); }
-console.log(`smoke: ${pages.length} pages at desktop and phone size, redirects and first-visit language all fine`);
+console.log(`smoke: ${pages.length} pages at desktop and phone size, redirects, first-visit language and photo interactions all fine`);

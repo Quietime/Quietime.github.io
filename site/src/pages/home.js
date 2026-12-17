@@ -1,5 +1,5 @@
 // The home page.
-import { gsap, reduce, $, $$, CFG, scrubRise, sceneData, mountScene } from '../core.js';
+import { gsap, reduce, $, $$, CFG, scrubRise, sceneData, mountScene, openFrame } from '../core.js';
 import heroCard from '../hero.js';
 import films from '../parts/player.js';
 
@@ -21,5 +21,5 @@ export default function home() {
     scrubRise($$('.h-sec'));
   }
   films();
-  mountScene('spine', data);
+  mountScene('spine', data, openFrame(data));
 }

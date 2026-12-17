@@ -1,141 +1,179 @@
-// Puts a scene on the page: a fixed canvas behind the content, a run element whose height is the length of the
-// take, and a caption in the lower left. Progress through the run drives the scene; the hero above it is a leader
-// that lifts away to reveal the canvas.
-// The scene draws only while its run is on or near the screen; past it the loop stops until the run comes back.
 import { THREE, makeRenderer, cssColor, streamImages, frameTime } from './kit.js';
 import { canvasText, canvasFonts } from './text.js';
+import { sceneControls } from './controls.js';
+import { roomLens } from './framing.js';
 
-// each page loads only its own scene: the home page the film spine, the works and series pages the darkroom
 const SCENES = {
   spine: () => import('./spine.js').then((m) => m.spineScene),
   darkroom: () => import('./darkroom.js').then((m) => m.darkroomScene),
 };
 
-
-export async function mountStage({ kind, data, run, cap, onPick, onFail, scrollTo: goY }) {
-  // the spine paints every picture into one atlas, and starts with whatever has arrived; the darkroom streams
-  // the pictures for the rows ahead of the camera itself
-  const imgs = kind === 'spine' ? streamImages(data.images) : data.images;
+// A moving camera asks for another frame. Once it and the prints settle, only a real input,
+// a newly decoded photograph or a change of layout wakes the GPU.
+export async function mountStage(options) {
+  const { kind, data, run, onFail } = options;
   const [makeScene] = await Promise.all([SCENES[kind](), canvasFonts(canvasText(kind, data))]);
-
+  const root = document.documentElement;
   const canvas = document.createElement('canvas');
   canvas.className = 'stage';
   canvas.setAttribute('aria-hidden', 'true');
-  document.body.prepend(canvas);
   const renderer = makeRenderer(canvas);
+  if (!renderer) { onFail(); return; }
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(30, 1, 0.05, 200);
-  const capK = cap?.querySelector('[data-cap-k]'), capT = cap?.querySelector('[data-cap-t]'), capS = cap?.querySelector('[data-cap-s]');
+  const stream = kind === 'spine' ? streamImages(data.images) : null;
+  const controller = new AbortController();
+  const { signal } = controller;
+  const controls = sceneControls({ ...options, signal });
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  document.body.prepend(canvas);
+  let cur, width, height, ratio, narrow, resizeTimer, lostTimer, lostFrame;
+  let last = 0, raf = 0, cut = true, live = false, lost = false, paused = false;
+  const observer = new MutationObserver(syncVisibility);
 
-  // the roll rail: one short bar per roll on the right edge, the current roll lit; a bar takes you to its roll
-  const rail = document.createElement('nav');
-  rail.className = 'rolls';
-  rail.setAttribute('aria-label', data.railLabel || 'Rolls');
-  document.body.append(rail);
-  let marks = [];
-  const runY = (at) => run.getBoundingClientRect().top + scrollY + at * (run.offsetHeight - innerHeight);
-  const fillRail = () => {
-    marks = cur.marks || [];
-    rail.replaceChildren(...marks.map((m, i) => {
-      const b = document.createElement('button');
-      b.type = 'button'; b.className = 'roll-mark'; b.setAttribute('aria-label', m.label); b.title = m.label;
-      b.innerHTML = '<i aria-hidden="true"></i><span aria-hidden="true"></span>';
-      b.querySelector('span').textContent = m.label;
-      // land a little inside the roll, so its name is already up
-      b.addEventListener('click', () => (goY || ((y) => window.scrollTo({ top: y })))(runY(Math.min(1, m.at + 0.004))));
-      return b;
-    }));
-    rail.hidden = marks.length < 2;
-  };
-  let lit = -1;
-
-  let cur = null, lastW = 0, lastNarrow = null;
-  const build = () => {
-    renderer.setSize(innerWidth, innerHeight, false);
-    camera.aspect = innerWidth / innerHeight; camera.fov = 30; camera.updateProjectionMatrix();
-    cur?.dispose();
-    cur = makeScene({ renderer, scene, camera, data, imgs, fog: cssColor('--bg'), onPick, host: run });
-    run.style.height = `${Math.round(cur.pages * 100)}svh`;
-    lastW = innerWidth; lastNarrow = camera.aspect < 0.8;
-    fillRail(); lit = -1;
-  };
-  build();
-  document.documentElement.classList.add('gl');
-
-  // a phone's toolbar changes the height while scrolling; rebuild only when the width or the layout changes
-  let t = 0;
-  addEventListener('resize', () => {
-    clearTimeout(t);
-    t = setTimeout(() => { if (failed || lost) return; try {
-      const narrow = innerWidth / innerHeight < 0.8;
-      if (innerWidth !== lastW || narrow !== lastNarrow) build();
-      else { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
-      if (!running) draw(performance.now());
-    } catch (e) { fail(e); } }, 180);
-  });
-
-  const progress = (r) => {
-    const span = r.height - innerHeight;
-    return span > 0 ? Math.min(1, Math.max(0, -r.top / span)) : 0;
-  };
-  let last = performance.now(), key = '', raf = 0, running = false;
-  const draw = (now) => {
-    const dt = frameTime(now, last); last = now;
-    const r = run.getBoundingClientRect();
-    // draw only while the run is on screen: before it (the home page's opaque title card) and past its end the page
-    // covers the canvas
-    const live = r.bottom > 0 && r.top < innerHeight - 2;
-    canvas.style.visibility = live ? '' : 'hidden';
-    if (!live) { if (cap) cap.style.opacity = '0'; rail.classList.remove('is-on'); return; }
-    // the page head (title, statement) sits above the run on a transparent ground; keep the scene dark while the
-    // head still holds the screen and let it come up as the head scrolls away, so no print is drawn behind the title
-    const lead = Math.min(1, Math.max(0, 1 - r.top / (innerHeight * 0.55)));
-    canvas.style.opacity = lead < 1 ? lead.toFixed(3) : '';
-    const pr = progress(r);
-    const out = cur.update(dt, pr);
-    rail.classList.toggle('is-on', r.top < innerHeight * 0.3 && r.bottom > innerHeight * 0.7);
-    let k = -1; marks.forEach((m, i) => { if (pr >= m.at - 0.002) k = i; });
-    if (k !== lit) {
-      lit = k;
-      [...rail.children].forEach((b, i) => { b.classList.toggle('is-past', i < k); b.classList.toggle('is-here', i === k); b.toggleAttribute('aria-current', i === k); });
-    }
-    if (cap && out.cap) {
-      const k = out.cap.join('|');
-      if (k !== key) { key = k; capK.textContent = out.cap[0] || ''; capT.textContent = out.cap[1] || ''; capS.textContent = out.cap[2] || ''; }
-      const onStage = r.top < innerHeight * 0.3 && r.bottom > innerHeight * 0.7;
-      cap.style.opacity = onStage ? out.show.toFixed(3) : '0';
-    }
-    renderer.render(scene, camera);
-  };
-  let failed = false;
-  const fail = (e) => { if (failed) return; failed = true; running = false; cancelAnimationFrame(raf); rail.remove(); onFail?.(e); };
-  const frame = (now) => {
-    try { draw(now); } catch (e) { fail(e); return; }
-    if (running) raf = requestAnimationFrame(frame);
-  };
-  // a phone that backgrounds the tab may take the WebGL context away. Keep it restorable; if it is not back within
-  // two seconds, show the plain page. When it returns, rebuild the scene (three.js re-creates its own GL state).
-  let lostTimer = 0, lost = false;
-  canvas.addEventListener('webglcontextlost', (e) => {
-    e.preventDefault(); lost = true; cancelAnimationFrame(raf); raf = 0;
-    lostTimer = setTimeout(() => fail(new Error('WebGL context lost')), 2000);
-  });
-  canvas.addEventListener('webglcontextrestored', () => {
-    clearTimeout(lostTimer); lost = false;
-    if (failed) return;
-    try { build(); if (running) raf = requestAnimationFrame(frame); else draw(performance.now()); } catch (e) { fail(e); }
-  });
-  const setRunning = (on) => {
-    if (on === running || failed || lost) return;
-    running = on;
+  function stop() {
     cancelAnimationFrame(raf);
-    if (on) { last = performance.now(); raf = requestAnimationFrame(frame); } else {
-      canvas.style.visibility = 'hidden';
-      if (cap) cap.style.opacity = '0';
-      rail.classList.remove('is-on');
+    raf = 0;
+    last = 0;
+  }
+  function dispose(error) {
+    if (signal.aborted) return;
+    stop();
+    clearTimeout(resizeTimer);
+    clearTimeout(lostTimer);
+    controller.abort();
+    observer.disconnect();
+    const pick = controls.selection || lostFrame;
+    controls.dispose();
+    cur?.dispose();
+    stream?.dispose();
+    renderer.dispose();
+    canvas.remove();
+    onFail(error, pick);
+  }
+  function invalidate() {
+    if (raf || paused || lost || signal.aborted) return;
+    if (!last) last = performance.now();
+    raf = requestAnimationFrame(frame);
+  }
+  function syncVisibility() {
+    const next = document.hidden || root.matches('.menu-open, .pswp-open, .player-open');
+    if (next === paused) return;
+    paused = next;
+    if (paused) stop();
+    else invalidate();
+  }
+  // The HTML fragment refers to a photograph, not an absolute scroll offset. Keep the same image
+  // when switching between one and three prints per row or recovering a graphics context.
+  function revealFrame(si, fi) {
+    if (signal.aborted) return;
+    const at = cur.focusFrame?.(si, fi);
+    if (at == null) return;
+    const r = run.getBoundingClientRect();
+    cut = true;
+    options.scrollTo(r.top + scrollY + at * (r.height - innerHeight), true);
+    controls.prefer(si, fi);
+    invalidate();
+  }
+  function build(force = false) {
+    if (lost || signal.aborted) return;
+    const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
+    const dpr = Math.min(devicePixelRatio || 1, 2, Math.sqrt(3.6e6 / (w * h)));
+    const lens = kind === 'darkroom' ? roomLens(w / h) : null;
+    const portrait = lens ? lens.narrow : w / h < 0.8;
+    // A mobile toolbar can change the height on each swipe. Update the projection without reloading
+    // all the photographs or replacing keyboard controls when the layout is unchanged.
+    const rebuild = force || width !== w || narrow !== portrait || (kind === 'spine' && Math.abs(h - height) > 100);
+    if (rebuild || h !== height || dpr !== ratio) {
+      renderer.setDrawingBufferSize(w, h, dpr);
+      width = w; height = h; ratio = dpr; narrow = portrait;
+      camera.aspect = w / h;
+      if (lens) camera.fov = lens.fov;
+      else if (rebuild) camera.fov = 30;
+      camera.updateProjectionMatrix();
     }
-  };
-  // the same reach as `live` above, with a screen of margin so the scene is already moving when it appears
-  new IntersectionObserver(([en]) => setRunning(en.isIntersecting), { rootMargin: '100% 0px 100% 0px' }).observe(run);
-  try { draw(performance.now()); } catch (e) { fail(e); }
+    if (rebuild) {
+      const pick = controls.selection || lostFrame;
+      cur?.dispose();
+      cur = makeScene({ renderer, scene, camera, data, imgs: stream || data.images, fog: cssColor('--bg'), invalidate, narrow });
+      run.style.height = `${Math.round(cur.pages * 100)}svh`;
+      controls.setMarks(cur.marks || []);
+      cut = true;
+      if (pick) revealFrame(pick.si, pick.fi);
+    }
+    invalidate();
+  }
+
+  function draw(now) {
+    const dt = frameTime(now, last);
+    const r = run.getBoundingClientRect();
+    const visible = r.bottom > 0 && r.top < innerHeight - 2;
+    if (!visible) {
+      if (live) controls.hide();
+      canvas.style.visibility = 'hidden';
+      live = false;
+      cut = true;
+      return false;
+    }
+    live = true;
+    canvas.style.visibility = '';
+    // Fade the room in as the transparent heading leaves the viewport.
+    const lead = Math.max(0, 1 - r.top / (innerHeight * 0.55));
+    canvas.style.opacity = lead < 1 ? lead.toFixed(3) : '';
+    if (!lead) { controls.hide(); cut = true; return false; }
+    const span = r.height - innerHeight;
+    const pr = span > 0 ? Math.min(1, Math.max(0, -r.top / span)) : 0;
+    const out = cur.update(dt, pr, cut);
+    cut = false;
+    renderer.render(scene, camera);
+    // three.js has now updated the camera and every object's world matrix for this exact frame.
+    const onStage = r.top < innerHeight * 0.3 && r.bottom > innerHeight * 0.7;
+    controls.paint(out, onStage, onStage ? cur.frames(innerWidth, innerHeight) : []);
+    return out.moving;
+  }
+  function frame(now) {
+    raf = 0;
+    try {
+      const moving = draw(now);
+      last = moving ? now : 0;
+      if (moving) invalidate();
+    } catch (error) { dispose(error); }
+  }
+
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    lost = true;
+    stop();
+    lostFrame = controls.selection;
+    controls.hide();
+    lostTimer = setTimeout(() => dispose(), 2000);
+  }, { signal });
+  canvas.addEventListener('webglcontextrestored', () => {
+    clearTimeout(lostTimer);
+    lost = false;
+    try {
+      build(true);
+      if (lostFrame && !cur.focusFrame) controls.prefer(lostFrame.si, lostFrame.fi);
+      lostFrame = null;
+    } catch (error) { dispose(error); }
+  }, { signal });
+  addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      try { build(); } catch (error) { dispose(error); }
+    }, 140);
+  }, { signal });
+  addEventListener('scroll', invalidate, { passive: true, signal });
+  addEventListener('pageshow', invalidate, { signal });
+  document.addEventListener('visibilitychange', syncVisibility, { signal });
+  observer.observe(root, { attributes: true, attributeFilter: ['class'] });
+  reduce.addEventListener('change', () => { if (reduce.matches) dispose(); }, { signal });
+  document.fonts?.ready.then(invalidate);
+  try {
+    if (reduce.matches) { dispose(); return; }
+    syncVisibility();
+    root.classList.add('gl');
+    build(true);
+    return { revealFrame };
+  } catch (error) { dispose(error); }
 }
