@@ -1,0 +1,1 @@
+var e=(e,t)=>({zh:e,en:t});export{e as t};

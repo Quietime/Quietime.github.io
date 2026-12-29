@@ -1,0 +1,1 @@
+import{r}from"./rolldown-runtime-BLXQ4ufn.js";import{B as t,Go as i,qo as e}from"./index-sfnv2bP9.js";import{n}from"./astro-DY-SZeRu.js";var a=r(e(),1),o=i();function s({day:r}){let{phase:i}=a.useMemo(()=>n(r),[r]);return o.jsx(`span`,{className:`hero-moon`,"aria-hidden":`true`,children:o.jsx(t,{phase:i,size:88})})}export{s as default};
