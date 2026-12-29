@@ -1,1 +1,0 @@
-import{f as e}from"./useSwipeDismiss-n6OwLVYG.js";import{f as t}from"./form-BOTeZmS5.js";var n=e(function(e){return t(`dialog`,e)});export{n as t};

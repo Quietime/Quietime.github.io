@@ -1,1 +1,0 @@
-import{Nn as e,jn as t}from"./index-sfnv2bP9.js";function n(n){let i=e(r,n).current;return i.next=n,t(i.effect),i}function r(e){let t={current:e,next:e,effect:()=>{t.current=t.next}};return t}var i=`ArrowUp`,a=`ArrowLeft`,o=`ArrowRight`,s=`Home`,c=`PageUp`,l=`PageDown`,u=new Set([i,`ArrowDown`,a,o,s,`End`]);export{s as a,n as c,u as i,o as n,l as o,i as r,c as s,a as t};

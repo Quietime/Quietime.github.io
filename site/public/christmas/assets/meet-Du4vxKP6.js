@@ -1,1 +1,0 @@
-import{Zr as e}from"./index-sfnv2bP9.js";function t(t,n){let r=t.filter(e=>e.kind===`meet`).toSorted((e,t)=>e.day<t.day?-1:+(e.day>t.day)),i=r.findIndex(t=>e(t,n));return i<0?null:{event:r[i],n:i+1}}export{t};

@@ -1,0 +1,1 @@
+import{r}from"./rolldown-runtime-BLXQ4ufn.js";import{Jo as t,Ko as n,Yn as e}from"./index-C_FsaZaa.js";var i=r(t(),1),a=n();function o({rec:r}){let t=e(r.id),[n,o]=i.useState(!1);return a.jsx(`span`,{className:`still`,style:{background:r.tint},children:t&&a.jsx(`img`,{src:t,alt:``,"data-ready":n||void 0,onLoad:()=>o(!0),draggable:!1,decoding:`async`})})}export{o as t};
