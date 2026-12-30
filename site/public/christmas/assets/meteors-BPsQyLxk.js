@@ -1,0 +1,25 @@
+import{n as e}from"./gl-BjXWE2ec.js";import{$o as t,Dr as n,Jo as r,i,no as a}from"./index-C9EykB9A.js";import{n as o}from"./events-CBYThhBx.js";import{c}from"./astro-DY-SZeRu.js";var s=`
+in vec2 aAt;
+uniform vec4 uLine;    // 头和尾在画面里的位置
+uniform float uAspect, uWide;
+out vec2 vAt;
+out float vLong;
+void main() {
+  vec2 k = vec2(uAspect, 1.), d = (uLine.xy - uLine.zw) * k;
+  float l = max(length(d), 1e-4);
+  vec2 t = d / l, n = vec2(-t.y, t.x);
+  float along = mix(-uWide, l + uWide, aAt.y * .5 + .5);
+  vAt = vec2(aAt.x, along / uWide); vLong = l / uWide;
+  gl_Position = vec4((uLine.zw * k + t * along + n * aAt.x * uWide) / k, 0., 1.);
+}`,l=`
+in vec2 vAt;
+in float vLong;
+out vec4 outColor;
+uniform vec3 uTint;
+uniform float uHead, uTail;
+void main() {
+  float s = clamp(vAt.y / vLong, 0., 1.), end = smoothstep(-.4, .2, vAt.y) * smoothstep(vLong + .5, vLong - .1, vAt.y);
+  float body = pow(s, 1.7) * exp(-vAt.x * vAt.x * mix(170., 60., s)) * end * uTail;
+  float r = length(vec2(vAt.x, vAt.y - vLong)), glow = (exp(-r * r * 70.) + exp(-r * r * 9.) * .2 * smoothstep(1., .4, r)) * uHead;
+  outColor = vec4(uTint * body + mix(uTint, vec3(1.), .7) * glow, 0.);
+}`,u=[0,0,0],d=900,f=(e,t,n)=>{let r=e.map((e,r)=>e+(t[r]-e)*n),i=Math.hypot(...r);return[r[0]/i,r[1]/i,r[2]/i]},p=class{constructor(n){t(this,`high`,!0),t(this,`light`,[u,u]),t(this,`gl`,void 0),t(this,`program`,void 0),t(this,`falls`,[]),t(this,`frame`,null),this.gl=n,this.program=new e(n,s,l,`meteor`)}get busy(){return this.falls.length>0}drop(e){this.falls.push({...e,at:performance.now()})}draw(e){let t=this.gl,n=performance.now();this.frame=e,this.falls=this.falls.filter(e=>n-e.at<e.ms+d),t.blendFunc(t.ONE,t.ONE);for(let r of this.falls){let i=(n-r.at)/r.ms,a=Math.min(1,i),o=Math.max(0,(n-r.at-r.ms)/d),c=e.place(f(r.from,r.to,1-(1-a)**1.35)),s=e.place(f(r.from,r.to,Math.max(0,(i-.35)*.55)));if(!c||!s)continue;let l=t=>[t.x/e.width*2-1,1-t.y/e.height*2];this.program.use({uLine:[...l(c),...l(s)],uAspect:e.aspect,uWide:26*(.8+r.light*.35)/e.height,uTint:r.tint,uHead:r.light*Math.min(1,i*6)*Math.max(0,1-o*5),uTail:r.light*.75*(1-o)**2}),t.drawArrays(t.TRIANGLE_STRIP,0,4)}}catch(e,t,n=74){let r=this.frame,i=performance.now();if(!r)return null;for(let a of[...this.falls].reverse()){let o=r.place(a.from),c=r.place(a.to);if(!o||!c||i-a.at>a.ms+d)continue;let s=c.x-o.x,l=c.y-o.y,u=Math.max(0,Math.min(1,((e-o.x)*s+(t-o.y)*l)/Math.max(1,s*s+l*l))),f=o.x+s*u,p=o.y+l*u;if(!(Math.hypot(f-e,p-t)>n))return this.falls=this.falls.filter(e=>e!==a),{x:f,y:p,key:a.key}}return null}dispose(){this.falls=[]}},m=Math.PI/180,h=e=>(Math.random()-.5)*e,g=(e,t)=>[e[1]*t[2]-e[2]*t[1],e[2]*t[0]-e[0]*t[2],e[0]*t[1]-e[1]*t[0]],_=(e,t,n)=>{let r=Math.cos(n),i=Math.sin(n),a=(t[0]*e[0]+t[1]*e[1]+t[2]*e[2])*(1-r),o=g(t,e);return[0,1,2].map(n=>e[n]*r+o[n]*i+t[n]*a)};function v(e,t){let n=e.looking>.5,r=e.gaze,i=n?.7:.46;for(let a=0;a<24;a++){let a=c(n?{az:r.az.value/m+h(76)/r.zoom.value,alt:Math.min(84,Math.max(12,r.alt.value/m+h(50)/r.zoom.value+6))}:{az:e.az0/m+h(44),alt:14+Math.random()*34}),o=e.place(a);if(!o||o.x<e.width*.12||o.x>e.width*.88||o.y<e.height*.1||o.y>e.height*i)continue;let s=g(t?e.star(t.ra,t.dec):c({az:Math.random()*360,alt:40+Math.random()*40}),a),l=Math.hypot(...s);if(l<.05)continue;let u=s.map(e=>e/l),d=(8+Math.random()*15)*Math.max(.35,l)*m,f=.5+1.5*Math.random()**4,p=(t==null?void 0:t.speed)??30;return{from:_(a,u,-d/2),to:_(a,u,d/2),light:f,ms:(300+d/m*1500/p)*(.9+Math.random()*.3),key:(t==null?void 0:t.key)??`meteor`,tint:p>50?[.62,.86,1]:p>38?[.8,.9,1]:[1,.88,.66]}}return null}function y({x:e,y:t,key:r}){var o;let c=Object.assign(document.createElement(`i`),{className:`caught`}),s=(o=document.querySelector(`.main`))==null?void 0:o.getBoundingClientRect();c.style.left=`${e}px`,c.style.top=`${t}px`,c.style.setProperty(`--dx`,`${(s?s.left+s.width/2:innerWidth/2)-e}px`),c.style.setProperty(`--dy`,`${(s?s.top+s.height/2:innerHeight)-t}px`),document.body.append(c),n(10,50,22),i(),setTimeout(()=>c.remove(),1500),setTimeout(()=>a(`wish/${r}`),980)}function b(e){let t=e.invite(e=>new p(e)),n,i=!0,a=(e,n)=>{let r=t.catch(e,n);return r&&y(r),!!r},c=()=>{let r=o(new Date(Date.now()+e.view.shift)),a=r?e.star(r.shower.ra,r.shower.dec)[1]:-1,s=r&&a>.05?r.rate*r.shower.zhr*a:0,l=e.sunAltitude()<-9&&e.view.places[e.view.eye].weather.cloud<.75&&!e.view.still,u=6e4/(.35+s/20),d=i&&s>8?2600+Math.random()*3e3:Math.min(u*3,Math.max(1800,-Math.log(1-Math.random())*u));i=!1,n=setTimeout(()=>{if(l&&e.awake){let n=v(e,s>.5&&Math.random()<.94?r.shower:null);n&&t.drop(n)}c()},d)};return c(),r.tap=a,Object.assign(r,{meteor:()=>{let n=o(new Date(Date.now()+e.view.shift)),r=v(e,(n==null?void 0:n.shower)??null);return r&&t.drop({...r,light:1.8,ms:900}),r&&e.place(x(r))}}),()=>{clearTimeout(n),r.tap===a&&(r.tap=null),e.dismiss(t)}}var x=e=>{let t=e.from.map((t,n)=>t+e.to[n]),n=Math.hypot(...t);return[t[0]/n,t[1]/n,t[2]/n]};export{b as meteors};

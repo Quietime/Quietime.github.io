@@ -1,1 +1,0 @@
-import{f as e}from"./useSwipeDismiss-DM9N-hGl.js";import{f as t}from"./form-DarVxXFc.js";var n=e(function(e){return t(`dialog`,e)});export{n as t};
