@@ -1,0 +1,1 @@
+import{Xo as e}from"./index-FFtf10Bn.js";var t=e();function n({look:e}){return t.jsx(`span`,{className:`bunny`,style:{backgroundPositionX:`${(e===`asleep`?5:e===`back`?6:e-1)/6*100}%`}})}export{n as t};
